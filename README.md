@@ -38,13 +38,7 @@ HA Tray place les états et commandes Home Assistant directement dans la barre d
 ## Compatibilité
 
 - Mac Apple silicon (`arm64`) uniquement ;
-- macOS 14 ou ultérieur ;
-- préparé pour macOS 27 Golden Gate ;
-- compilation recommandée avec Xcode 26 stable, plus une validation avec Xcode 27/SDK 27 pendant la préversion puis une compilation finale avec la toolchain publiée.
-
-Golden Gate étant encore en préversion en août 2026, il n’est volontairement pas la version minimale. HA Tray s’appuie sur les contrôles et matériaux système afin d’adopter automatiquement son apparence, sans empiler des effets de verre coûteux dans la liste.
-
-Le code et l’interface sont conçus pour macOS 27, mais la certification Golden Gate définitive reste conditionnée à la toolchain Xcode 27 finale d’Apple. La version minimale reste macOS 14 afin de ne pas réserver inutilement l’application aux seuls Mac les plus récents.
+- macOS 14 ou ultérieur.
 
 ## Construire l’application
 
@@ -104,15 +98,13 @@ REST actor  WebSocket   NWPathMonitor
 
 Les snapshots des raccourcis restent en mémoire et sont indexés par `entity_id`. Le catalogue complet n’est demandé qu’à l’ouverture de la feuille d’ajout. Aucun état temps réel n’est écrit sur disque et aucun timer rapide n’est utilisé. Un sous-ensemble d’icônes Phosphor et le dessin du curseur adapté d’Itsyhome sont embarqués sous licence MIT ; les avis sont dans `THIRD_PARTY_NOTICES.md`.
 
-Le mode **Quand l’état change** est recommandé : il utilise un seul WebSocket ciblé et ne fait aucun polling régulier. Le mode **Toutes les X secondes** coupe ce flux et interroge uniquement les entités épinglées à l’intervalle choisi.
+Le mode **Quand l’état change** utilise un WebSocket ciblé, sans interrogation régulière. Le mode **Toutes les X secondes** coupe ce flux et interroge uniquement les entités épinglées à l’intervalle choisi.
 
 ## Sécurité
 
-- le jeton n’est jamais placé dans `UserDefaults`, les logs ou les fichiers du projet ; il utilise le Trousseau macOS compatible avec la signature ad hoc locale (une distribution Apple signée pourra migrer vers le Data Protection Keychain) ;
+- le jeton n’est jamais placé dans `UserDefaults`, les logs ou les fichiers du projet ; il utilise le Trousseau macOS ;
 - HTTPS est obligatoire pour l’adresse distante ;
 - HTTP local exige une acceptation explicite et la correspondance du nom de Wi-Fi, avec un avertissement clair sur les limites de cette protection ;
 - l’app n’accepte pas les certificats TLS invalides ;
 - ATS autorise uniquement le réseau local (`NSAllowsLocalNetworking`), pas les chargements arbitraires ;
 - le bundle livré par le script active l’App Sandbox et l’accès réseau client.
-
-Pour une version distribuée largement, la prochaine étape d’authentification recommandée est OAuth/IndieAuth Home Assistant afin de remplacer la saisie manuelle du jeton longue durée.

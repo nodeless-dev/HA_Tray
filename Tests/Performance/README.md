@@ -77,7 +77,7 @@ python3 Tests/Performance/websocket_server.py 18769
 python3 Tests/Performance/websocket_server.py 18766 --redirect 18769
 ```
 
-Then run each probe against port `18766`. The URLSession-based app probe follows the redirect. The Network.framework transport-only probe reports a failed handshake on the tested macOS version; a future transport must preserve redirect behavior rather than assume it is automatic.
+Then run each probe against port `18766`. The URLSession-based app probe follows the redirect. The Network.framework transport-only probe reports a failed handshake on the tested macOS version.
 
 The prototype can also try Network.framework first and use URLSession when its mock handshake fails:
 
