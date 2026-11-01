@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>fr</string>
+    <key>CFBundleDisplayName</key>
+    <string>HA Tray</string>
+    <key>CFBundleExecutable</key>
+    <string>HomeAssistantTray</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.hatray.HomeAssistantTray</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>HA Tray</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.6.6</string>
+    <key>CFBundleVersion</key>
+	<string>24</string>
+    <key>LSArchitecturePriority</key>
+    <array>
+        <string>arm64</string>
+    </array>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsLocalNetworking</key>
+        <true/>
+    </dict>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_home-assistant._tcp</string>
+    </array>
+    <key>NSHumanReadableCopyright</key>
+    <string>Copyright © 2026</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>HA Tray se connecte à votre serveur Home Assistant sur le réseau local.</string>
+    <key>NSLocationUsageDescription</key>
+    <string>HA Tray utilise le nom du Wi-Fi pour limiter une connexion Home Assistant locale non chiffrée à votre réseau de confiance.</string>
+    <key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+    <string>HA Tray utilise le nom du Wi-Fi pour limiter une connexion Home Assistant locale non chiffrée à votre réseau de confiance.</string>
+    <key>NSSupportsAutomaticGraphicsSwitching</key>
+    <true/>
+</dict>
+</plist>
