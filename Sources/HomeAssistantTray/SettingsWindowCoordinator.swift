@@ -34,7 +34,8 @@ final class SettingsWindowCoordinator: NSObject, ObservableObject, NSWindowDeleg
         if settingsWindow.isMiniaturized {
             settingsWindow.deminiaturize(nil)
         }
-        NSApplication.shared.activate()
+        settingsWindow.makeKeyAndOrderFront(nil)
+        NSApplication.shared.activate(ignoringOtherApps: true)
         settingsWindow.makeKeyAndOrderFront(nil)
     }
 

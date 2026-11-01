@@ -11,6 +11,7 @@ struct MenuBarContentView: View {
     @State private var expandedLightShortcutID: UUID?
     @State private var expandedClimateShortcutID: UUID?
     @State private var hoveredCategoryID: String?
+    @State private var statusClickMonitor: Any?
 
     var body: some View {
         // MenuBarExtra(.window) owns the outer material, vibrancy and corner
@@ -30,7 +31,19 @@ struct MenuBarContentView: View {
             } message: { shortcut in
                 Text("« \(shortcutDisplayName(shortcut)) » sera retiré de la barre des menus.")
             }
+            .onAppear {
+                guard statusClickMonitor == nil else { return }
+                statusClickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
+                    guard StatusItemLocation.shared.containsMouse() else { return event }
+                    dismiss()
+                    return nil
+                }
+            }
             .onDisappear {
+                if let statusClickMonitor {
+                    NSEvent.removeMonitor(statusClickMonitor)
+                    self.statusClickMonitor = nil
+                }
                 // A native submenu always reopens at its root. Mirror that
                 // convention when the MenuBarExtra window is dismissed.
                 selectedCategoryID = nil
@@ -137,7 +150,11 @@ struct MenuBarContentView: View {
             AdjacentMenuPanelPresenter(
                 isPresented: selectedCategory != nil,
                 content: AnyView(
-                    selectedCategoryPanelContent
+                    Group {
+                        if selectedCategoryID != nil {
+                            selectedCategoryPanelContent
+                        }
+                    }
                         .frame(width: 260)
                         .fixedSize(horizontal: false, vertical: true)
                         .onExitCommand {

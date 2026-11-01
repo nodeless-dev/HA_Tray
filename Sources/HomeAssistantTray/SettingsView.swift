@@ -56,11 +56,11 @@ private struct SettingsPaneTitle: View {
     let destination: SettingsDestination
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 3) {
             Text(destination.title)
-                .font(.headline)
+                .font(.title2.weight(.semibold))
             Text(destination.subtitle)
-                .font(.caption)
+                .font(.callout)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         }
@@ -220,6 +220,7 @@ private struct SidebarConnectionSummary: View {
 private struct SettingsDetail: View {
     let destination: SettingsDestination
     let titleAction: (String) -> Void
+    @State private var visited: Set<SettingsDestination> = []
 
     var body: some View {
         VStack(spacing: 0) {
@@ -227,8 +228,8 @@ private struct SettingsDetail: View {
                 SettingsPaneTitle(destination: destination)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 11)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 16)
 
             Divider()
 
@@ -253,19 +254,25 @@ private struct SettingsDetail: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onChange(of: destination, initial: true) { _, destination in
+            visited.insert(destination)
+        }
     }
 
+    @ViewBuilder
     private func detailLayer<Content: View>(
         _ layer: SettingsDestination,
         @ViewBuilder content: () -> Content
     ) -> some View {
         let isSelected = destination == layer
-        return content()
+        if isSelected || visited.contains(layer) {
+            content()
             .opacity(isSelected ? 1 : 0)
             .allowsHitTesting(isSelected)
             .disabled(!isSelected)
             .accessibilityHidden(!isSelected)
             .zIndex(isSelected ? 1 : 0)
+        }
     }
 }
 
@@ -366,18 +373,17 @@ private struct ConnectionSettingsView: View {
             Section("Authentification") {
                 SecureField("Jeton d’accès longue durée", text: $token)
                     .textContentType(.password)
+                Text("Créez le jeton au bas de votre profil Home Assistant. Il est enregistré uniquement dans le Trousseau macOS.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 HStack {
-                    Text("Créez le jeton au bas de votre profil Home Assistant. Il est enregistré uniquement dans le Trousseau macOS.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    Link("Documentation", destination: URL(string: "https://www.home-assistant.io/docs/authentication/")!)
                     Spacer()
                     Button("Effacer le jeton…", role: .destructive) {
                         showsClearTokenConfirmation = true
                     }
-                    .buttonStyle(.borderless)
                     .disabled(token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    Link("Documentation", destination: URL(string: "https://www.home-assistant.io/docs/authentication/")!)
-                        .font(.caption)
                 }
             }
 

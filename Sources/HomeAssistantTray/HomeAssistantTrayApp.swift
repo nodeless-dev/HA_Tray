@@ -41,6 +41,7 @@ struct HomeAssistantTrayApp: App {
                         settingsCoordinator.open(model: model)
                     }
                 }
+            .background(StatusItemAnchor())
         }
         .menuBarExtraStyle(.window)
 
@@ -107,4 +108,28 @@ private final class SymbolValidationCache: @unchecked Sendable {
 
 func validatedSymbol(_ requested: String, fallback: String = "house") -> String {
     SymbolValidationCache.shared.validated(requested, fallback: fallback)
+}
+
+@MainActor
+final class StatusItemLocation {
+    static let shared = StatusItemLocation()
+    weak var view: NSView?
+
+    func containsMouse() -> Bool {
+        guard let view, let window = view.window else { return false }
+        let frame = window.convertToScreen(view.convert(view.bounds, to: nil))
+        return frame.insetBy(dx: -4, dy: -4).contains(NSEvent.mouseLocation)
+    }
+}
+
+private struct StatusItemAnchor: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        StatusItemLocation.shared.view = view
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        StatusItemLocation.shared.view = view
+    }
 }
