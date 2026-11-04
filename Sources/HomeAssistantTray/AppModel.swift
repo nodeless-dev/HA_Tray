@@ -929,6 +929,17 @@ final class AppModel: ObservableObject {
                         self.receive(refreshed)
                     }
                 }
+                if !shortcut.hasCustomService, call.stateConfirmation(in: stateBeforeAction) != nil {
+                    let clock = ContinuousClock()
+                    let deadline = clock.now + .seconds(5)
+                    // shortcut: wait up to five seconds for cloud state, revisit if integrations routinely take longer.
+                    while clock.now < deadline,
+                          self.queuedServiceCalls[entity.entityID] == nil,
+                          let state = self.states[entity.entityID], state.canReceiveCommands,
+                          call.stateConfirmation(in: state) == false {
+                        try await Task.sleep(for: .milliseconds(100))
+                    }
+                }
                 self.lastError = nil
             } catch is CancellationError {
                 return

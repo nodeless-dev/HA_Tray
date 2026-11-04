@@ -214,7 +214,7 @@ struct InlineClimateShortcutView: View {
             synchronize(with: updatedClimate, force: false)
         }
         .onChange(of: isBusy) { _, busy in
-            if !busy { synchronize(force: true) }
+            if !busy { synchronize(force: false) }
         }
         .onChange(of: climate.entityID) { _, _ in
             discardPendingSend()
@@ -331,7 +331,7 @@ struct InlineClimateShortcutView: View {
                 step: climate.temperatureStep,
                 fractionDigits: temperatureFractionDigits,
                 unit: compactTemperatureUnit,
-                isEnabled: controlsEnabled && !isBusy,
+                isEnabled: controlsEnabled,
                 isHighlighted: true,
                 onCommit: onCommit
             )

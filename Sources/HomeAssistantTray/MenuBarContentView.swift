@@ -1104,12 +1104,8 @@ private struct LightShortcutView: View {
             }
         }
         .onChange(of: isBusy) { _, busy in
-            if !busy {
-                // `performServiceCall` publishes the returned entity state
-                // before clearing `busyEntityIDs`.  Reading the drafts here
-                // therefore guarantees that the first visible frame contains
-                // the confirmed brightness/temperature/color values.
-                synchronize(force: true)
+            if !busy, pendingSend == nil {
+                synchronize(force: false)
                 revealInlineControlsIfReady(animated: true)
             }
         }
@@ -1374,14 +1370,13 @@ private struct LightShortcutView: View {
     }
 
     private func revealInlineControlsIfReady(animated: Bool) {
-        guard light.isOn, !isBusy else { return }
+        guard light.isOn, !isBusy, !areInlineControlsReady else { return }
 
         // Synchronize before changing the visibility flag.  SwiftUI cannot
         // render the accessory HStack until the drafts already contain the
         // values from the same authoritative light snapshot.
         synchronize(force: true)
         guard hasDisplayableInlineControl else { return }
-        guard !areInlineControlsReady else { return }
 
         if animated {
             withAnimation(.easeOut(duration: 0.18)) {
@@ -2563,7 +2558,7 @@ private struct ClimateControlPanel: View {
 
             ScrollView {
                 VStack(spacing: 12) {
-                    operatingControls(climate)
+                    operatingControls(climate).disabled(isBusy)
 
                     if climate.supportsTargetTemperatureRange {
                         temperatureRangeControls(climate)
@@ -2572,10 +2567,10 @@ private struct ClimateControlPanel: View {
                     }
 
                     if climate.supportsTargetHumidity {
-                        humidityControls(climate)
+                        humidityControls(climate).disabled(isBusy)
                     }
 
-                    optionControls(climate)
+                    optionControls(climate).disabled(isBusy)
                 }
                 .padding(14)
                 .disabled(!controlsEnabled)
@@ -2586,13 +2581,16 @@ private struct ClimateControlPanel: View {
         .onChange(of: state) { _, updatedState in
             synchronize(with: updatedState)
         }
+        .onChange(of: isBusy) { _, busy in
+            if !busy { synchronize(with: state) }
+        }
         .onDisappear {
             pendingSend?.cancel()
         }
     }
 
     private var controlsEnabled: Bool {
-        isConnected && state.canReceiveCommands && !isBusy
+        isConnected && state.canReceiveCommands
     }
 
     private func header(_ climate: ClimateControlState) -> some View {
@@ -2691,7 +2689,7 @@ private struct ClimateControlPanel: View {
                 ),
                 accessibilityName: "Température cible"
             ) { value in
-                sendDebounced(climate.setTargetTemperature(value))
+                sendImmediately(climate.setTargetTemperature(value))
             }
             .padding(.vertical, 2)
         }
@@ -2718,7 +2716,7 @@ private struct ClimateControlPanel: View {
                     ) { value in
                         let bounded = min(value, targetTemperatureHigh)
                         targetTemperatureLow = bounded
-                        sendDebounced(climate.setTargetTemperatureRange(
+                        sendImmediately(climate.setTargetTemperatureRange(
                             low: bounded,
                             high: targetTemperatureHigh
                         ))
@@ -2743,7 +2741,7 @@ private struct ClimateControlPanel: View {
                     ) { value in
                         let bounded = max(value, targetTemperatureLow)
                         targetTemperatureHigh = bounded
-                        sendDebounced(climate.setTargetTemperatureRange(
+                        sendImmediately(climate.setTargetTemperatureRange(
                             low: targetTemperatureLow,
                             high: bounded
                         ))
@@ -2886,7 +2884,7 @@ private struct ClimateControlPanel: View {
     }
 
     private func synchronize(with state: EntityState) {
-        guard pendingSend == nil, let climate = ClimateControlState(state) else { return }
+        guard !isBusy, pendingSend == nil, let climate = ClimateControlState(state) else { return }
         if let value = climate.targetTemperature { targetTemperature = value }
         if let value = climate.targetTemperatureLow { targetTemperatureLow = value }
         if let value = climate.targetTemperatureHigh { targetTemperatureHigh = value }

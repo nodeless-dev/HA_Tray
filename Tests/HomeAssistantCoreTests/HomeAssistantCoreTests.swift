@@ -276,6 +276,49 @@ struct HomeAssistantCoreTests {
         #expect(rangedClimate.setTargetTemperature(22) == nil)
     }
 
+    @Test("Une ancienne consigne ne confirme pas la baisse demandée")
+    func climateTemperatureConfirmation() {
+        let call = ServiceCall(domain: "climate", service: "set_temperature", data: [
+            "entity_id": .string("climate.salon"),
+            "target_temp_low": .number(18),
+            "target_temp_high": .number(23)
+        ])
+        let stale = EntityState(entityID: "climate.salon", state: "heat_cool", attributes: [
+            "target_temp_low": .number(18),
+            "target_temp_high": .number(24)
+        ])
+        let confirmed = EntityState(entityID: "climate.salon", state: "heat_cool", attributes: [
+            "target_temp_low": .number(18),
+            "target_temp_high": .number(23)
+        ])
+
+        #expect(call.stateConfirmation(in: stale) == false)
+        #expect(call.stateConfirmation(in: confirmed) == true)
+    }
+
+    @Test("La confirmation respecte la valeur et l’entité ciblées")
+    func serviceCallStateConfirmation() {
+        let light = EntityState(entityID: "light.salon", state: "on", attributes: [
+            "brightness": .number(128)
+        ])
+        let brightness = ServiceCall(domain: "light", service: "turn_on", data: [
+            "entity_id": .string(light.entityID), "brightness_pct": .number(50)
+        ])
+        #expect(brightness.stateConfirmation(in: light) == true)
+        #expect(brightness.stateConfirmation(in: EntityState(entityID: light.entityID, state: "on")) == false)
+        #expect(brightness.stateConfirmation(in: EntityState(entityID: "light.autre", state: "on")) == nil)
+
+        let number = EntityState(entityID: "number.volume", state: "22.50")
+        let setNumber = ServiceCall(domain: "number", service: "set_value", data: [
+            "entity_id": .string(number.entityID), "value": .number(22.5)
+        ])
+        #expect(setNumber.stateConfirmation(in: number) == true)
+
+        let button = EntityState(entityID: "button.reboot", state: "unknown")
+        let press = ServiceCall(domain: "button", service: "press", entityID: button.entityID)
+        #expect(press.stateConfirmation(in: button) == nil)
+    }
+
     @Test("Marche et arrêt climat respectent les capacités annoncées")
     func genericClimateActionDoesNotInventUnsupportedServices() {
         let modeOnly = EntityState(
