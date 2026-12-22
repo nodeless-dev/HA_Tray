@@ -2,6 +2,9 @@ import Foundation
 import HomeAssistantCore
 import Observation
 import SwiftUI
+#if HA_TRAY_SPARKLE
+import Sparkle
+#endif
 
 @MainActor
 @Observable
@@ -16,21 +19,26 @@ final class AppUpdates {
 
     private(set) var status = Status.idle
     let installedVersion: String?
+    #if HA_TRAY_SPARKLE
+    let sparkleController = SPUStandardUpdaterController(
+        startingUpdater: false, updaterDelegate: nil, userDriverDelegate: nil
+    )
+    #endif
 
     init(installedVersion: String? = nil) {
         self.installedVersion = installedVersion
             ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
     }
 
-    var hasUpdate: Bool {
-        if case .available = status { return true }
-        return false
-    }
-
     func checkAtLaunchIfNeeded() async {
+        #if HA_TRAY_SPARKLE
+        sparkleController.startUpdater()
+        sparkleController.updater.automaticallyChecksForUpdates = false
+        #else
         guard UserDefaults.standard.object(forKey: Self.automaticKey) as? Bool ?? true else { return }
         guard installedVersion != nil, case .idle = status else { return }
         await check()
+        #endif
     }
 
     func check() async {
@@ -56,49 +64,49 @@ final class AppUpdates {
     }
 }
 
-struct UpdateSettingsView: View {
+struct UpdateSettingsSections: View {
     @Environment(AppUpdates.self) private var updates
     @AppStorage(AppUpdates.automaticKey) private var autoCheck = true
 
     var body: some View {
-        Form {
-            Section {
-                LabeledContent("Version installée", value: updates.installedVersion ?? "Développement")
-                LabeledContent {
-                    Button("Rechercher maintenant") {
-                        Task { await updates.check() }
-                    }
-                    .disabled(updates.installedVersion == nil || isChecking)
-                } label: {
-                    updateStatus
+        #if HA_TRAY_SPARKLE
+        SparkleUpdateSection(controller: updates.sparkleController, installedVersion: updates.installedVersion)
+        #else
+        Section {
+            LabeledContent("Version installée", value: updates.installedVersion ?? "Développement")
+            LabeledContent {
+                Button("Rechercher maintenant") {
+                    Task { await updates.check() }
                 }
-
-                if case .available(let release) = updates.status {
-                    if let installer = release.installerURL {
-                        Link(destination: installer) {
-                            Label("Télécharger sur GitHub", systemImage: "arrow.down.circle")
-                        }
-                    }
-                    Link("Afficher les notes de version", destination: release.pageURL)
-                } else {
-                    Link("Voir les versions sur GitHub", destination: GitHubReleases.releasesURL)
-                }
-            } header: {
-                Text("Versions de HA Tray")
-            } footer: {
-                if case .available(let release) = updates.status, release.installerURL != nil {
-                    Text("Après le téléchargement, quittez HA Tray et remplacez l’application dans Applications.")
-                }
+                .disabled(updates.installedVersion == nil || isChecking)
+            } label: {
+                updateStatus
             }
 
-            Section {
-                Toggle("Rechercher automatiquement au lancement", isOn: $autoCheck)
-            } footer: {
-                Text("La recherche au lancement envoie une requête à GitHub. Les nouvelles versions apparaissent dans cette rubrique.")
+            if case .available(let release) = updates.status {
+                if let installer = release.installerURL {
+                    Link(destination: installer) {
+                        Label("Télécharger sur GitHub", systemImage: "arrow.down.circle")
+                    }
+                }
+                Link("Afficher les notes de version", destination: release.pageURL)
+            } else {
+                Link("Voir les versions sur GitHub", destination: GitHubReleases.releasesURL)
+            }
+        } header: {
+            Text("Mises à jour")
+        } footer: {
+            if case .available(let release) = updates.status, release.installerURL != nil {
+                Text("Après le téléchargement, quittez HA Tray et remplacez l’application dans Applications.")
             }
         }
-        .formStyle(.grouped)
-        .padding(.horizontal, 12)
+
+        Section {
+            Toggle("Rechercher automatiquement au lancement", isOn: $autoCheck)
+        } footer: {
+            Text("La recherche au lancement consulte les versions stables publiées sur GitHub.")
+        }
+        #endif
     }
 
     private var isChecking: Bool {
@@ -126,3 +134,22 @@ struct UpdateSettingsView: View {
         }
     }
 }
+
+#if HA_TRAY_SPARKLE
+private struct SparkleUpdateSection: View {
+    let controller: SPUStandardUpdaterController
+    let installedVersion: String?
+    @State private var canCheck = false
+
+    var body: some View {
+        Section("Mises à jour") {
+            LabeledContent("Version installée", value: installedVersion ?? "—")
+            Button("Rechercher une mise à jour…") {
+                controller.checkForUpdates(nil)
+            }
+            .disabled(!canCheck)
+        }
+        .onReceive(controller.updater.publisher(for: \.canCheckForUpdates)) { canCheck = $0 }
+    }
+}
+#endif

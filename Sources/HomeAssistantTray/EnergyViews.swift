@@ -9,9 +9,7 @@ struct EnergySettingsView: View {
         let widget = model.configuration.energyWidget
         Form {
             Section {
-                Toggle("Afficher le widget dans le menu", isOn: enableBinding)
-            } footer: {
-                Text("Le widget suit les réglages d’actualisation de HA Tray.")
+                Toggle("Afficher le widget d’énergie dans le menu", isOn: enableBinding)
             }
 
             Section {
@@ -23,7 +21,7 @@ struct EnergySettingsView: View {
             } header: {
                 Text("Capteurs Home Assistant")
             } footer: {
-                Text("Choisissez la puissance instantanée pour la production et la consommation (W ou kW), et le niveau de charge pour la batterie (%).")
+                Text("Choisissez la puissance instantanée en W ou kW, et la charge de la batterie en %.")
             }
 
             if widget.isEnabled, !widget.activeEntityIDs.isEmpty {

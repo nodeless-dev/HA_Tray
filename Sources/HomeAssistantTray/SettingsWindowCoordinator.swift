@@ -18,6 +18,7 @@ final class SettingsWindowCoordinator: NSObject, ObservableObject, NSWindowDeleg
     private var settingsAreDirty = false
 
     func prepare() {
+        SettingsNavigation.show(.shortcuts)
         UserDefaults.standard.set(false, forKey: SettingsNavigation.addShortcutKey)
     }
 
@@ -48,9 +49,8 @@ final class SettingsWindowCoordinator: NSObject, ObservableObject, NSWindowDeleg
     private func makeWindowIfNeeded(model: AppModel, updates: AppUpdates) -> NSWindow {
         if let settingsWindow { return settingsWindow }
 
-        let rootView = SettingsView(titleAction: { [weak self] title in
+        let rootView = SettingsView(updateWindowTitle: { [weak self] title in
             self?.settingsWindow?.title = title
-            self?.settingsWindow?.subtitle = ""
         })
             .environment(model)
             .environment(updates)
@@ -59,26 +59,19 @@ final class SettingsWindowCoordinator: NSObject, ObservableObject, NSWindowDeleg
             }
         let controller = NSHostingController(rootView: rootView)
         let window = NSWindow(contentViewController: controller)
-        let savedDestination = UserDefaults.standard.string(forKey: SettingsNavigation.destinationKey)
-            .flatMap(SettingsDestination.init(rawValue:)) ?? .connection
-        window.title = "\(savedDestination.title) — HA Tray"
+        window.title = "HA Tray"
         window.identifier = NSUserInterfaceItemIdentifier("HA_Tray_Settings")
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
         window.toolbarStyle = .unified
-        let toolbar = NSToolbar(identifier: NSToolbar.Identifier("HA_Tray_Settings_Toolbar"))
+        let toolbar = NSToolbar(identifier: "HA_Tray_Window_Toolbar")
         toolbar.displayMode = .iconOnly
-        toolbar.allowsUserCustomization = false
-        if #unavailable(macOS 15) {
-            toolbar.showsBaselineSeparator = false
-        }
         window.toolbar = toolbar
         window.tabbingMode = .disallowed
         window.autorecalculatesKeyViewLoop = true
         window.backgroundColor = .windowBackgroundColor
-        window.setContentSize(NSSize(width: 980, height: 680))
-        window.contentMinSize = NSSize(width: 800, height: 580)
+        window.setContentSize(NSSize(width: 820, height: 560))
+        window.contentMinSize = NSSize(width: 720, height: 540)
         // ARC owns this window through `settingsWindow`. Letting AppKit release it
         // as well can leave that Swift reference dangling between willClose and
         // the notification task, then crash when the menu opens Settings again.
@@ -99,6 +92,7 @@ final class SettingsWindowCoordinator: NSObject, ObservableObject, NSWindowDeleg
         settingsAreDirty = false
         UserDefaults.standard.set(false, forKey: SettingsNavigation.addShortcutKey)
         NotificationCenter.default.post(name: .haDiscardConnectionDraft, object: nil)
+        SettingsNavigation.show(.shortcuts)
         scheduleDockDemotion()
         scheduleWindowRelease(window)
     }

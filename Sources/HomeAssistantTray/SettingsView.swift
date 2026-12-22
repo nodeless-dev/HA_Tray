@@ -18,112 +18,301 @@ private func announceForAccessibility(
 }
 
 struct SettingsView: View {
+    @Environment(AppModel.self) private var model
     @AppStorage(SettingsNavigation.destinationKey)
-    private var selectedDestinationRaw = SettingsDestination.connection.rawValue
-    let titleAction: (String) -> Void
+    private var selectedDestinationRaw = SettingsDestination.shortcuts.rawValue
+    @AppStorage(SettingsNavigation.settingsTabKey)
+    private var lastSettingsTab = SettingsDestination.connection.rawValue
+    @AppStorage(SettingsNavigation.shortcutKey) private var selectedShortcutRaw = ""
+    @AppStorage(SettingsNavigation.addShortcutKey) private var showingAddSheet = false
+    @State private var hasOpenedConnection = false
+    @State private var search = ""
+    @State private var shortcutPendingDeletion: EntityShortcut?
 
-    init(titleAction: @escaping (String) -> Void = { _ in }) {
-        self.titleAction = titleAction
-    }
+    let updateWindowTitle: (String) -> Void
 
     var body: some View {
         NavigationSplitView {
-            SettingsSidebar(selection: selectionBinding)
-                .navigationSplitViewColumnWidth(min: 200, ideal: 226, max: 270)
+            sidebar
+                .navigationSplitViewColumnWidth(min: 164, ideal: 220)
         } detail: {
-            SettingsDetail(destination: selectedDestination, titleAction: titleAction)
+            detail
+                .navigationTitle(windowTitle)
+                .toolbar {
+                    if destination == .shortcuts {
+                        ToolbarItem(placement: .primaryAction) {
+                            Button {
+                                showingAddSheet = true
+                            } label: {
+                                Label("Ajouter", systemImage: "plus")
+                            }
+                            .help("Ajouter une entité")
+                            .keyboardShortcut("n")
+                        }
+                        if let selectedShortcut {
+                            ToolbarItem(placement: .automatic) {
+                                Menu {
+                                    moveButton(selectedShortcut, direction: -1)
+                                    moveButton(selectedShortcut, direction: 1)
+                                    Divider()
+                                    Button(role: .destructive) {
+                                        requestDeleteShortcut(selectedShortcut)
+                                    } label: {
+                                        Label("Supprimer", systemImage: "trash")
+                                    }
+                                } label: {
+                                    Label("Actions du raccourci", systemImage: "ellipsis")
+                                }
+                                .help("Actions du raccourci")
+                            }
+                        }
+                    }
+                }
         }
         .navigationSplitViewStyle(.balanced)
-        .frame(minWidth: 800, idealWidth: 980, minHeight: 580, idealHeight: 680)
-        .onChange(of: selectedDestination, initial: true) { _, destination in
-            titleAction("\(destination.title) — HA Tray")
+        .frame(minWidth: 720, idealWidth: 820, minHeight: 540, idealHeight: 560)
+        .onChange(of: windowTitle, initial: true) { _, title in updateWindowTitle(title) }
+        .task { updateWindowTitle(windowTitle) }
+        .onChange(of: destination, initial: true) { _, destination in
+            if destination == .connection { hasOpenedConnection = true }
+            if destination.isSettingsTab { lastSettingsTab = destination.rawValue }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .haDiscardConnectionDraft)) { _ in
+            search = ""
+        }
+        .onChange(of: selectedShortcutRaw) { _, newValue in
+            if let id = UUID(uuidString: newValue),
+               model.shortcuts.contains(where: { $0.id == id }),
+               !visibleShortcuts.contains(where: { $0.id == id }) {
+                search = ""
+            }
+        }
+        .sheet(isPresented: $showingAddSheet, onDismiss: { updateWindowTitle(windowTitle) }) {
+            AddShortcutView()
+        }
+        .confirmationDialog(
+            "Supprimer ce raccourci ?",
+            isPresented: deletionConfirmationBinding,
+            presenting: shortcutPendingDeletion
+        ) { shortcut in
+            Button("Supprimer", role: .destructive) {
+                deleteShortcut(shortcut, from: visibleShortcuts, selectedID: selectedShortcut?.id)
+            }
+            Button("Annuler", role: .cancel) {}
+        } message: { shortcut in
+            Text("« \(shortcutDisplayName(shortcut)) » sera retiré de la barre des menus.")
         }
     }
 
-    private var selectedDestination: SettingsDestination {
-        SettingsDestination(rawValue: selectedDestinationRaw) ?? .connection
+    private var sidebar: some View {
+        sidebarList
+            .listStyle(.sidebar)
+            .searchable(text: $search, placement: .sidebar, prompt: "Rechercher")
+            .onDeleteCommand {
+                if destination == .shortcuts, let selectedShortcut {
+                    requestDeleteShortcut(selectedShortcut)
+                }
+            }
+            .safeAreaInset(edge: .bottom, alignment: HorizontalAlignment.leading, spacing: 0) {
+                SidebarFooter(
+                    isInSettings: destination.isSettingsTab,
+                    openSettings: { navigate(to: lastSettingsDestination) }
+                )
+            }
     }
 
-    private var selectionBinding: Binding<SettingsDestination?> {
+    private var sidebarList: some View {
+        let primaryID = model.configuration.showStateInMenuBar ? model.primaryShortcut?.id : nil
+        return List(selection: Binding<UUID?>(
+            get: { destination == .shortcuts ? selectedShortcut?.id : nil },
+            set: { id in
+                guard let id else { return }
+                selectedShortcutRaw = id.uuidString
+                navigate(to: .shortcuts)
+            }
+        )) {
+            Section("Raccourcis") {
+                ForEach(visibleShortcuts) { shortcut in
+                    ShortcutListLabel(shortcut: shortcut, isPrimary: shortcut.id == primaryID)
+                        .tag(shortcut.id)
+                        .moveDisabled(!query.isEmpty)
+                        .contextMenu {
+                            moveButton(shortcut, direction: -1)
+                            moveButton(shortcut, direction: 1)
+                            Divider()
+                            Button(role: .destructive) {
+                                requestDeleteShortcut(shortcut)
+                            } label: {
+                                Label("Supprimer", systemImage: "trash")
+                            }
+                        }
+                }
+                .onMove { source, destination in
+                    guard query.isEmpty else { return }
+                    model.moveShortcuts(from: source, to: destination)
+                }
+            }
+        }
+    }
+
+    private var detail: some View {
+        VStack(spacing: 0) {
+            if destination.isSettingsTab {
+                settingsTabs
+                    .padding(12)
+                Divider()
+            }
+            ZStack {
+                // Keep an unfinished connection draft while navigating.
+                if destination == .connection || hasOpenedConnection {
+                    ConnectionSettingsView()
+                        .opacity(destination == .connection ? 1 : 0)
+                        .disabled(destination != .connection)
+                        .accessibilityHidden(destination != .connection)
+                }
+                switch destination {
+                case .shortcuts:
+                    if let selectedShortcut {
+                        ShortcutEditorView(shortcut: selectedShortcut)
+                            .id(selectedShortcut.id)
+                    } else if model.shortcuts.isEmpty {
+                        ContentUnavailableView {
+                            Label("Aucun raccourci", systemImage: "square.grid.2x2")
+                        } description: {
+                            Text("Ajoutez une entité pour la retrouver dans le menu.")
+                        } actions: {
+                            Button("Ajouter une entité…") { showingAddSheet = true }
+                                .modifier(WindowActionButtonStyle(prominent: true))
+                        }
+                    } else {
+                        ContentUnavailableView.search(text: search)
+                    }
+                case .connection: EmptyView()
+                case .general: GeneralSettingsView()
+                case .energy: EnergySettingsView()
+                case .about: AboutView()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private var selectedShortcut: EntityShortcut? {
+        let shortcuts = visibleShortcuts
+        let savedSelection = UUID(uuidString: selectedShortcutRaw)
+        return shortcuts.first(where: { $0.id == savedSelection }) ?? shortcuts.first
+    }
+
+    private var windowTitle: String {
+        switch destination {
+        case .shortcuts: selectedShortcut.map(shortcutDisplayName) ?? "Raccourcis"
+        case .connection, .general, .energy, .about: "Réglages"
+        }
+    }
+
+    private var destination: SettingsDestination {
+        if selectedDestinationRaw == "updates" { return .about }
+        return SettingsDestination(rawValue: selectedDestinationRaw) ?? .shortcuts
+    }
+
+    private var lastSettingsDestination: SettingsDestination {
+        guard let saved = SettingsDestination(rawValue: lastSettingsTab), saved.isSettingsTab else {
+            return .connection
+        }
+        return saved
+    }
+
+    private func navigate(to destination: SettingsDestination) {
+        selectedDestinationRaw = destination.rawValue
+    }
+
+    private var settingsTabs: some View {
+        Picker("Rubrique des réglages", selection: Binding(get: { destination }, set: navigate)) {
+            Text("Connexion").tag(SettingsDestination.connection)
+            Text("Général").tag(SettingsDestination.general)
+            Text("Énergie").tag(SettingsDestination.energy)
+            Text("À propos").tag(SettingsDestination.about)
+        }
+        .labelsHidden()
+        .pickerStyle(.segmented)
+        .fixedSize()
+    }
+
+    private var query: String {
+        search.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var visibleShortcuts: [EntityShortcut] {
+        let query = query
+        guard !query.isEmpty else { return model.shortcuts }
+        return model.shortcuts.filter {
+            $0.entityID.localizedStandardContains(query)
+                || shortcutDisplayName($0).localizedStandardContains(query)
+        }
+    }
+
+    private func moveButton(_ shortcut: EntityShortcut?, direction: Int) -> some View {
+        let title = direction < 0 ? "Monter le raccourci" : "Descendre le raccourci"
+        let index = shortcut.flatMap { model.shortcuts.firstIndex(of: $0) }
+        let canMove = query.isEmpty && index.map { model.shortcuts.indices.contains($0 + direction) } == true
+        return Button {
+            if let shortcut { model.moveShortcut(id: shortcut.id, direction: direction) }
+        } label: {
+            Label(title, systemImage: direction < 0 ? "arrow.up" : "arrow.down")
+        }
+        .disabled(!canMove)
+        .help(query.isEmpty ? title : "Effacez la recherche pour réordonner les raccourcis")
+        .accessibilityLabel(title)
+    }
+
+    private var deletionConfirmationBinding: Binding<Bool> {
         Binding(
-            get: { selectedDestination },
-            set: { selectedDestinationRaw = ($0 ?? .connection).rawValue }
+            get: { shortcutPendingDeletion != nil },
+            set: { if !$0 { shortcutPendingDeletion = nil } }
         )
     }
-}
 
-private struct SettingsPaneTitle: View {
-    let destination: SettingsDestination
+    private func requestDeleteShortcut(_ shortcut: EntityShortcut) {
+        shortcutPendingDeletion = shortcut
+    }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(destination.title)
-                .font(.title2.weight(.semibold))
-                .accessibilityAddTraits(.isHeader)
-            Text(destination.subtitle)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+    private func shortcutDisplayName(_ shortcut: EntityShortcut) -> String {
+        shortcut.trimmedName ?? model.state(for: shortcut.entityID)?.friendlyName ?? shortcut.entityID
+    }
+
+    private func deleteShortcut(_ shortcut: EntityShortcut, from visible: [EntityShortcut], selectedID: UUID?) {
+        shortcutPendingDeletion = nil
+        guard let index = visible.firstIndex(where: { $0.id == shortcut.id }) else { return }
+        if selectedID == shortcut.id {
+            let nextIndex = index + 1 < visible.count ? index + 1 : index - 1
+            selectedShortcutRaw = visible.indices.contains(nextIndex) ? visible[nextIndex].id.uuidString : ""
         }
-        .accessibilityElement(children: .combine)
+        model.removeShortcut(id: shortcut.id)
     }
 }
 
-enum SettingsDestination: String, CaseIterable, Identifiable {
-    case connection
-    case shortcuts
-    case energy
-    case general
-    case updates
-    case about
+enum SettingsDestination: String {
+    case shortcuts, connection, general, energy, about
 
-    var id: Self { self }
-
-    var title: String {
+    var isSettingsTab: Bool {
         switch self {
-        case .connection: "Connexion"
-        case .shortcuts: "Raccourcis"
-        case .energy: "Énergie"
-        case .general: "Général"
-        case .updates: "Mises à jour"
-        case .about: "À propos"
+        case .connection, .general, .energy, .about: true
+        case .shortcuts: false
         }
     }
-
-    var subtitle: String {
-        switch self {
-        case .connection: "Reliez HA Tray à votre serveur Home Assistant."
-        case .shortcuts: "Choisissez les entités à afficher et à contrôler."
-        case .energy: "Suivez le solaire, la consommation et la batterie dans le menu."
-        case .general: "Personnalisez le menu, la synchronisation et le démarrage."
-        case .updates: "Consultez les nouvelles versions de HA Tray sur GitHub."
-        case .about: "Informations sur HA Tray"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .connection: "network"
-        case .shortcuts: "square.grid.2x2"
-        case .energy: "bolt.circle"
-        case .general: "gearshape"
-        case .updates: "arrow.down.circle"
-        case .about: "info.circle"
-        }
-    }
-
 }
 
 enum SettingsNavigation {
     static let destinationKey = "settings.selectedDestination"
+    static let settingsTabKey = "settings.lastTab"
     static let shortcutKey = "settings.selectedShortcut"
     static let addShortcutKey = "settings.addShortcutPresented"
 
     static func show(_ destination: SettingsDestination, shortcutID: UUID? = nil) {
-        UserDefaults.standard.set(destination.rawValue, forKey: destinationKey)
         if let shortcutID {
             UserDefaults.standard.set(shortcutID.uuidString, forKey: shortcutKey)
         }
+        UserDefaults.standard.set(destination.rawValue, forKey: destinationKey)
     }
 
     static func showAddShortcut() {
@@ -132,162 +321,74 @@ enum SettingsNavigation {
     }
 }
 
-private struct SettingsSidebar: View {
-    @Binding var selection: SettingsDestination?
-    @Environment(AppUpdates.self) private var updates
-
-    var body: some View {
-        List(selection: $selection) {
-            Section("Home Assistant") {
-                destinationRow(.connection)
-                destinationRow(.shortcuts)
-                destinationRow(.energy)
-            }
-
-            Section("Application") {
-                destinationRow(.general)
-                destinationRow(.updates)
-                    .badge(updates.hasUpdate ? 1 : 0)
-                destinationRow(.about)
-            }
-        }
-        .listStyle(.sidebar)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(spacing: 0) {
-                Divider()
-                SidebarConnectionSummary()
-                    .padding(12)
-            }
-        }
-    }
-
-    private func destinationRow(_ destination: SettingsDestination) -> some View {
-        Label(destination.title, systemImage: destination.symbol)
-            .padding(.vertical, 3)
-            .tag(destination)
-    }
-}
-
-private struct SidebarConnectionSummary: View {
+private struct SidebarFooter: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.appearsActive) private var appearsActive
+    let isInSettings: Bool
+    let openSettings: () -> Void
 
     var body: some View {
-        summaryContent
-        .opacity(appearsActive ? 1 : 0.55)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(Text(
-            verbatim: "État de Home Assistant, \(model.connectionStatus.title), \(activeHost)"
-        ))
-    }
-
-    private var summaryContent: some View {
-        HStack(spacing: 9) {
-            Image(systemName: statusSymbol)
-                .font(.system(size: 13, weight: .semibold))
-                .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(statusColor)
-                .frame(width: 24)
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text(model.connectionStatus.title)
-                    .font(.caption.weight(.semibold))
-                    .lineLimit(1)
-                Text(activeHost)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+        HStack(spacing: 4) {
+            preferencesButton
+            Spacer(minLength: 4)
+            HStack(spacing: 4) {
+                Circle()
+                    .fill(model.connectionStatus.isConnected ? Color.green : Color.red)
+                    .frame(width: 6, height: 6)
+                    .accessibilityHidden(true)
+                Text(model.connectionStatus.isConnected ? "Connecté" : "Déconnecté")
+                    .font(.caption)
+                    .fixedSize(horizontal: true, vertical: false)
             }
-            Spacer(minLength: 0)
+            .foregroundStyle(.primary)
+            .help(model.connectionStatus.title)
+            .accessibilityElement(children: .combine)
         }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 12)
     }
 
-    private var activeHost: String {
-        guard let url = model.activeURL else { return "Aucune adresse active" }
-        return url.host(percentEncoded: false) ?? url.absoluteString
-    }
-
-    private var statusColor: Color {
-        switch model.connectionStatus {
-        case .connected, .idle: .green
-        case .connecting: .orange
-        case .offline, .unauthorized: .red
-        case .unconfigured: .secondary
+    @ViewBuilder
+    private var preferencesButton: some View {
+        let button = Button(action: openSettings) {
+            Image(systemName: "gearshape")
+                .font(.body.weight(.medium))
+                .frame(width: 28, height: 28)
+                .contentShape(Circle())
         }
-    }
+        .buttonStyle(.plain)
+        .keyboardShortcut(",")
+        .help("Réglages (⌘,)")
+        .accessibilityLabel("Réglages")
+        .accessibilityAddTraits(isInSettings ? .isSelected : [])
 
-    private var statusSymbol: String {
-        switch model.connectionStatus {
-        case .connected(let route, _): route.symbol
-        case .idle(let route): route.symbol
-        case .connecting: "arrow.triangle.2.circlepath"
-        case .offline: "wifi.slash"
-        case .unauthorized: "key.slash"
-        case .unconfigured: "house"
+        if #available(macOS 26.0, *) {
+            button.glassEffect(.regular.tint(isInSettings ? Color.accentColor.opacity(0.18) : nil).interactive(), in: Circle())
+        } else {
+            button.background(isInSettings ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.08), in: Circle())
         }
     }
 }
 
-private struct SettingsDetail: View {
-    let destination: SettingsDestination
-    let titleAction: (String) -> Void
-    @State private var hasOpenedConnection = false
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                SettingsPaneTitle(destination: destination)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 24)
-            .padding(.vertical, 16)
-
-            Divider()
-
-            ZStack {
-                // Keep the connection draft when visiting other sections.
-                if destination == .connection || hasOpenedConnection {
-                    ConnectionSettingsView()
-                        .opacity(destination == .connection ? 1 : 0)
-                        .disabled(destination != .connection)
-                        .accessibilityHidden(destination != .connection)
-                }
-                switch destination {
-                case .connection: EmptyView()
-                case .shortcuts:
-                    ShortcutSettingsView {
-                        let selected = UserDefaults.standard.string(forKey: SettingsNavigation.destinationKey)
-                            .flatMap(SettingsDestination.init(rawValue:)) ?? .connection
-                        titleAction("\(selected.title) — HA Tray")
-                    }
-                case .energy: EnergySettingsView()
-                case .general: GeneralSettingsView()
-                case .updates: UpdateSettingsView()
-                case .about: AboutView()
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onChange(of: destination, initial: true) { _, destination in
-            if destination == .connection { hasOpenedConnection = true }
-        }
-    }
-}
-
-private struct ConnectionActionButtonStyle: ViewModifier {
+private struct WindowActionButtonStyle: ViewModifier {
     var prominent = false
+    var selected = false
 
     @ViewBuilder
     func body(content: Content) -> some View {
         if #available(macOS 26.0, *) {
             if prominent {
                 content.buttonStyle(.glassProminent)
+            } else if selected {
+                content.buttonStyle(.glass(.regular.tint(Color.accentColor.opacity(0.18))))
             } else {
                 content.buttonStyle(.glass)
             }
         } else if prominent {
             content.buttonStyle(.borderedProminent)
+        } else if selected {
+            content.buttonStyle(.bordered)
+                .background(Color.accentColor.opacity(0.12), in: Capsule())
         } else {
             content.buttonStyle(.bordered)
         }
@@ -500,10 +601,6 @@ private struct ConnectionSettingsView: View {
                     .foregroundStyle(.red)
                     .font(.callout)
                     .lineLimit(2)
-            } else if didLoad && !isDirty {
-                Label(model.connectionStatus.title, systemImage: model.connectionStatus.isConnected ? "checkmark.circle" : "info.circle")
-                    .foregroundStyle(.secondary)
-                    .font(.callout)
             }
 
             Spacer(minLength: 12)
@@ -535,7 +632,7 @@ private struct ConnectionSettingsView: View {
                 Text("Tester la connexion")
             }
         }
-        .modifier(ConnectionActionButtonStyle())
+        .modifier(WindowActionButtonStyle())
         .disabled(model.isTestingConnection || token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
@@ -543,7 +640,7 @@ private struct ConnectionSettingsView: View {
         Button("Enregistrer") {
             saveConfiguration()
         }
-        .modifier(ConnectionActionButtonStyle(prominent: true))
+        .modifier(WindowActionButtonStyle(prominent: true))
         .keyboardShortcut(.defaultAction)
         .disabled(
             isReadingWiFi
@@ -647,210 +744,6 @@ private struct ConnectionSettingsView: View {
         wifiTask = nil
         wifiOperationID = nil
         isReadingWiFi = false
-    }
-}
-
-private struct ShortcutSettingsView: View {
-    @Environment(AppModel.self) private var model
-    let restoreWindowTitle: () -> Void
-    @AppStorage(SettingsNavigation.shortcutKey) private var selectedShortcutRaw = ""
-    @AppStorage(SettingsNavigation.addShortcutKey) private var showingAddSheet = false
-    @State private var shortcutPendingDeletion: EntityShortcut?
-
-    var body: some View {
-        HSplitView {
-            VStack(spacing: 0) {
-                HStack {
-                    Text(shortcutCountTitle)
-                        .font(.callout.weight(.medium))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button {
-                        showingAddSheet = true
-                    } label: {
-                        Label("Ajouter…", systemImage: "plus")
-                    }
-                    .buttonStyle(.bordered)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-
-                Divider()
-
-                List(selection: selectionBinding) {
-                    ForEach(model.shortcuts) { shortcut in
-                        ShortcutListLabel(
-                            shortcut: shortcut,
-                            state: model.state(for: shortcut.entityID),
-                            isPrimary: model.primaryShortcutID == shortcut.id
-                        )
-                        .tag(shortcut.id)
-                        .contextMenu {
-                            Button(role: .destructive) {
-                                requestDeleteShortcut(id: shortcut.id)
-                            } label: {
-                                Label("Supprimer", systemImage: "trash")
-                            }
-                        }
-                    }
-                    .onDelete { offsets in
-                        guard let index = offsets.first,
-                              model.shortcuts.indices.contains(index) else { return }
-                        requestDeleteShortcut(id: model.shortcuts[index].id)
-                    }
-                }
-                .onDeleteCommand {
-                    if let selectedShortcutID { requestDeleteShortcut(id: selectedShortcutID) }
-                }
-
-                Divider()
-                HStack(spacing: 12) {
-                    Button {
-                        guard let selectedShortcutID else { return }
-                        requestDeleteShortcut(id: selectedShortcutID)
-                    } label: {
-                        Image(systemName: "minus")
-                    }
-                    .disabled(selectedShortcutID == nil)
-                    .help("Supprimer")
-                    .accessibilityLabel("Supprimer le raccourci sélectionné")
-
-                    Spacer()
-
-                    Button {
-                        if let selectedShortcutID { model.moveShortcut(id: selectedShortcutID, direction: -1) }
-                    } label: {
-                        Image(systemName: "arrow.up")
-                    }
-                    .disabled(!canMoveUp)
-                    .help("Monter")
-                    .accessibilityLabel("Monter le raccourci sélectionné")
-
-                    Button {
-                        if let selectedShortcutID { model.moveShortcut(id: selectedShortcutID, direction: 1) }
-                    } label: {
-                        Image(systemName: "arrow.down")
-                    }
-                    .disabled(!canMoveDown)
-                    .help("Descendre")
-                    .accessibilityLabel("Descendre le raccourci sélectionné")
-                }
-                .buttonStyle(.borderless)
-                .controlSize(.small)
-                .padding(10)
-            }
-            .frame(minWidth: 245, idealWidth: 270, maxWidth: 310)
-
-            Group {
-                if let selectedShortcutID,
-                   let shortcut = model.shortcuts.first(where: { $0.id == selectedShortcutID }) {
-                    ShortcutEditorView(shortcut: shortcut) {
-                        requestDeleteShortcut(id: shortcut.id)
-                    }
-                        .id(shortcut.id)
-                } else {
-                    ContentUnavailableView {
-                        Label(model.shortcuts.isEmpty ? "Aucun raccourci" : "Sélectionnez un raccourci", systemImage: "square.grid.2x2")
-                    } description: {
-                        Text(model.shortcuts.isEmpty
-                             ? "Ajoutez une entité pour la retrouver dans le menu."
-                             : "Sélectionnez une entité pour modifier son nom, son icône ou son contrôle.")
-                    } actions: {
-                        if model.shortcuts.isEmpty {
-                            Button("Ajouter une entité") { showingAddSheet = true }
-                                .buttonStyle(.borderedProminent)
-                        }
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .onChange(of: model.shortcuts.map(\.id), initial: true) { _, ids in
-            if let selectedShortcutID, ids.contains(selectedShortcutID) { return }
-            setSelectedShortcut(ids.first)
-        }
-        .sheet(isPresented: $showingAddSheet, onDismiss: restoreWindowTitle) {
-            AddShortcutView()
-                .environment(model)
-        }
-        .confirmationDialog(
-            "Supprimer ce raccourci ?",
-            isPresented: deletionConfirmationBinding,
-            presenting: shortcutPendingDeletion
-        ) { shortcut in
-            Button("Supprimer", role: .destructive) {
-                deleteShortcut(id: shortcut.id)
-            }
-            Button("Annuler", role: .cancel) {}
-        } message: { shortcut in
-            Text("« \(shortcutDisplayName(shortcut)) » sera retiré de la barre des menus.")
-        }
-    }
-
-    private var shortcutCountTitle: String {
-        let count = model.shortcuts.count
-        return count == 1 ? "1 raccourci" : "\(count) raccourcis"
-    }
-
-    private var selectedIndex: Int? {
-        guard let selectedShortcutID else { return nil }
-        return model.shortcuts.firstIndex(where: { $0.id == selectedShortcutID })
-    }
-
-    private var canMoveUp: Bool { (selectedIndex ?? 0) > 0 }
-    private var canMoveDown: Bool {
-        guard let selectedIndex else { return false }
-        return selectedIndex < model.shortcuts.count - 1
-    }
-
-    private var deletionConfirmationBinding: Binding<Bool> {
-        Binding(
-            get: { shortcutPendingDeletion != nil },
-            set: { if !$0 { shortcutPendingDeletion = nil } }
-        )
-    }
-
-    private func requestDeleteShortcut(id: UUID) {
-        shortcutPendingDeletion = model.shortcuts.first(where: { $0.id == id })
-    }
-
-    private func shortcutDisplayName(_ shortcut: EntityShortcut) -> String {
-        shortcut.trimmedName ?? model.state(for: shortcut.entityID)?.friendlyName ?? shortcut.entityID
-    }
-
-    private func deleteShortcut(id: UUID) {
-        shortcutPendingDeletion = nil
-        guard let index = model.shortcuts.firstIndex(where: { $0.id == id }) else {
-            if selectedShortcutID == id { setSelectedShortcut(nil) }
-            return
-        }
-
-        let nextSelection: UUID? = if model.shortcuts.count > 1 {
-            model.shortcuts[index == model.shortcuts.count - 1 ? index - 1 : index + 1].id
-        } else {
-            nil
-        }
-
-        // List(selection:) can keep a stale row alive if its data disappears
-        // before the binding is cleared. Deselect first, then mutate the model.
-        setSelectedShortcut(nil)
-        guard model.removeShortcut(id: id) else { return }
-        setSelectedShortcut(nextSelection)
-    }
-
-    private var selectedShortcutID: UUID? {
-        UUID(uuidString: selectedShortcutRaw)
-    }
-
-    private var selectionBinding: Binding<UUID?> {
-        Binding(
-            get: { selectedShortcutID },
-            set: { setSelectedShortcut($0) }
-        )
-    }
-
-    private func setSelectedShortcut(_ id: UUID?) {
-        selectedShortcutRaw = id?.uuidString ?? ""
     }
 }
 
@@ -1172,37 +1065,22 @@ private struct ShortcutCategoryManagerView: View {
 }
 
 private struct ShortcutListLabel: View {
+    @Environment(AppModel.self) private var model
     let shortcut: EntityShortcut
-    let state: EntityState?
     let isPrimary: Bool
 
     var body: some View {
-        HStack(spacing: 9) {
+        let state = model.state(for: shortcut.entityID)
+        let name = shortcut.trimmedName ?? state?.friendlyName ?? shortcut.entityID
+        Group {
             if shortcut.showsIcon {
-                Image(systemName: validatedSymbol(EntityPresentation.symbol(for: state, shortcut: shortcut)))
-                    .frame(width: 22)
-                    .foregroundStyle(state?.isOn == true ? Color.accentColor : Color.secondary)
-                    .accessibilityHidden(true)
-            }
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 4) {
-                    Text(shortcut.trimmedName ?? state?.friendlyName ?? shortcut.entityID)
-                        .lineLimit(1)
-                    if isPrimary {
-                        Image(systemName: "menubar.rectangle")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .accessibilityHidden(true)
-                    }
-                }
-                Text(shortcut.entityID)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                Label(name, systemImage: validatedSymbol(EntityPresentation.symbol(for: state, shortcut: shortcut)))
+            } else {
+                Text(name)
             }
         }
-        .padding(.vertical, 3)
-        .accessibilityElement(children: .combine)
+        .lineLimit(1)
+        .help(name)
         .accessibilityValue(isPrimary ? "Utilisé dans la barre des menus" : "")
     }
 }
@@ -1210,70 +1088,86 @@ private struct ShortcutListLabel: View {
 private struct ShortcutEditorView: View {
     @Environment(AppModel.self) private var model
     @State private var draft: EntityShortcut
-    let deleteAction: () -> Void
-
-    init(
-        shortcut: EntityShortcut,
-        deleteAction: @escaping () -> Void
-    ) {
+    init(shortcut: EntityShortcut) {
         _draft = State(initialValue: shortcut)
-        self.deleteAction = deleteAction
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            Form {
-                Section("Entité") {
-                    LabeledContent("Identifiant", value: draft.entityID)
-                    TextField("Nom personnalisé", text: $draft.customName, prompt: Text("Nom Home Assistant"))
+        Form {
+            Section {
+                LabeledContent("Identifiant") {
+                    Text(draft.entityID)
+                        .textSelection(.enabled)
+                }
+                TextField("Nom affiché", text: $draft.customName, prompt: Text(entityState?.friendlyName ?? draft.entityID))
+                Toggle("Épingler dans la barre des menus", isOn: pinBinding)
+            }
+
+            Section("Contrôle") {
+                Picker("Mode", selection: $draft.displayMode) {
+                    ForEach(displayedDisplayModes) { mode in
+                        Text(displayModeTitle(mode) + (supportedDisplayModes.contains(mode) ? "" : " — à vérifier"))
+                            .tag(mode)
+                    }
+                }
+                .disabled(capabilitiesArePending || hasIncompleteCustomService)
+                if isLightEntity, draft.displayMode != .statusOnly,
+                   !draft.hasCustomService, !lightExplicitlyHasNoColor {
+                    Toggle(
+                        "Afficher le contrôle de couleur",
+                        isOn: lightColorControlBinding
+                    )
+                    .help(lightColorControlHelp)
                 }
 
-                Section("Apparence") {
-                    Picker("Icône", selection: $draft.iconMode) {
-                        ForEach(ShortcutIconMode.allCases) { mode in
-                            Text(mode.title).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.segmented)
+                if capabilitiesArePending {
+                    Label("Capacités en attente de Home Assistant", systemImage: "clock")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
 
-                    if draft.iconMode == .custom {
-                        HStack {
-                            TextField("Nom du SF Symbol", text: $draft.customIcon, prompt: Text("ex. thermometer.medium"))
-                            Image(systemName: validatedSymbol(previewSymbol))
-                                .font(.title2)
-                                .frame(width: 34)
-                        }
-                        if draft.trimmedIcon == nil {
-                            Label("Saisissez le nom d’un SF Symbol.", systemImage: "info.circle")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        } else if validatedSymbol(draft.trimmedIcon ?? "", fallback: "").isEmpty {
-                            Label("Ce SF Symbol n’existe pas sur ce Mac.", systemImage: "exclamationmark.triangle")
-                                .font(.caption)
-                                .foregroundStyle(.orange)
-                        }
+            Section("Apparence") {
+                Picker("Icône", selection: $draft.iconMode) {
+                    ForEach(ShortcutIconMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
                     }
+                }
 
-                    Picker("Couleur", selection: $draft.tint) {
-                        ForEach(ShortcutTint.allCases) { tint in
-                            Text(tint.title).tag(tint)
-                        }
+                if draft.iconMode == .custom {
+                    HStack {
+                        TextField("Nom du SF Symbol", text: $draft.customIcon, prompt: Text("ex. thermometer.medium"))
+                        Image(systemName: validatedSymbol(previewSymbol))
+                            .font(.title2)
+                            .frame(width: 34)
                     }
-                    .disabled(draft.iconMode == .none)
+                    if draft.trimmedIcon == nil {
+                        Label("Saisissez le nom d’un SF Symbol.", systemImage: "info.circle")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else if validatedSymbol(draft.trimmedIcon ?? "", fallback: "").isEmpty {
+                        Label("Ce SF Symbol n’existe pas sur ce Mac.", systemImage: "exclamationmark.triangle")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
+                }
 
+                Picker("Couleur", selection: $draft.tint) {
+                    ForEach(ShortcutTint.allCases) { tint in
+                        Text(tint.title).tag(tint)
+                    }
+                }
+                .disabled(draft.iconMode == .none)
+            }
+
+            Section {
+                DisclosureGroup("Options avancées") {
                     if isNumericState {
                         Picker("Chiffres après la virgule", selection: decimalPlacesBinding) {
                             Text("Automatique").tag(Int?.none)
                             ForEach(0...6, id: \.self) { places in
                                 Text(places == 0 ? "Aucun" : "\(places)").tag(Int?.some(places))
                             }
-                        }
-                        LabeledContent("Aperçu") {
-                            Text(EntityPresentation.formattedState(
-                                model.state(for: draft.entityID),
-                                decimalPlaces: draft.decimalPlaces
-                            ))
-                                .monospacedDigit()
                         }
                     }
 
@@ -1285,88 +1179,25 @@ private struct ShortcutEditorView: View {
                     Text(batteryDisplayHelp)
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                }
-
-                Section("Interaction") {
-                    Picker("Contrôle", selection: $draft.displayMode) {
-                        ForEach(displayedDisplayModes) { mode in
-                            Text(displayModeTitle(mode) + (supportedDisplayModes.contains(mode) ? "" : " — à vérifier"))
-                                .tag(mode)
+                    DisclosureGroup("Action Home Assistant personnalisée") {
+                        TextField("Domaine du service", text: $draft.serviceDomain, prompt: Text("light"))
+                        TextField("Nom du service", text: $draft.serviceName, prompt: Text("turn_on"))
+                        Text("L’identifiant de l’entité est automatiquement envoyé dans `entity_id`. Laissez les deux champs vides pour utiliser l’action native.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        if hasIncompleteCustomService {
+                            Label(
+                                "Renseignez le domaine et le nom du service, ou laissez les deux champs vides.",
+                                systemImage: "exclamationmark.triangle"
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.orange)
                         }
                     }
-                    .disabled(capabilitiesArePending || hasIncompleteCustomService)
-                    LabeledContent("Détection automatique", value: detectedControlKind.title)
-                        .foregroundStyle(.secondary)
-
-                    if isLightEntity, draft.displayMode != .statusOnly, !draft.hasCustomService {
-                        Toggle(
-                            "Afficher le contrôle de couleur",
-                            isOn: lightColorControlBinding
-                        )
-                        .disabled(lightExplicitlyHasNoColor)
-
-                        Text(lightColorControlHelp)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-
-                    if capabilitiesArePending {
-                        Label("Capacités en attente de Home Assistant", systemImage: "clock")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Text("HA Tray utilise le domaine, les options, les plages et les capacités annoncées par Home Assistant. Seuls les modes compatibles sont proposés.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
-                DisclosureGroup("Action Home Assistant personnalisée") {
-                    TextField("Domaine du service", text: $draft.serviceDomain, prompt: Text("light"))
-                    TextField("Nom du service", text: $draft.serviceName, prompt: Text("turn_on"))
-                    Text("L’identifiant de l’entité est automatiquement envoyé dans `entity_id`. Laissez les deux champs vides pour utiliser l’action native.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    if hasIncompleteCustomService {
-                        Label(
-                            "Renseignez le domaine et le nom du service, ou laissez les deux champs vides.",
-                            systemImage: "exclamationmark.triangle"
-                        )
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                    }
                 }
             }
-            .formStyle(.grouped)
-
-            Divider()
-            HStack {
-                Button(role: .destructive, action: deleteAction) {
-                    Label("Supprimer", systemImage: "trash")
-                }
-                .buttonStyle(.bordered)
-
-                Button {
-                    model.showShortcutInMenuBar(draft.id)
-                } label: {
-                    Label(
-                        isVisibleInMenuBar
-                            ? "Affichée dans la barre des menus"
-                            : "Afficher dans la barre des menus",
-                        systemImage: isVisibleInMenuBar ? "checkmark.circle.fill" : "menubar.rectangle"
-                    )
-                }
-                .buttonStyle(.bordered)
-                .disabled(isVisibleInMenuBar)
-
-                Spacer()
-                if draft != savedShortcut {
-                    Label("Enregistrement automatique", systemImage: "arrow.triangle.2.circlepath")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .padding(12)
         }
+        .formStyle(.grouped)
         .onChange(of: draft) { _, newValue in
             model.updateShortcut(newValue)
         }
@@ -1384,13 +1215,26 @@ private struct ShortcutEditorView: View {
         }
     }
 
+    private var pinBinding: Binding<Bool> {
+        Binding(
+            get: { isPinnedInMenuBar },
+            set: { pinned in
+                if pinned {
+                    model.showShortcutInMenuBar(draft.id)
+                } else if isPinnedInMenuBar {
+                    model.setPrimaryShortcut(nil)
+                }
+            }
+        )
+    }
+
     private var previewSymbol: String {
         if let icon = draft.trimmedIcon { return icon }
         return EntityPresentation.symbol(for: model.state(for: draft.entityID), shortcut: draft)
     }
 
-    private var isVisibleInMenuBar: Bool {
-        model.primaryShortcutID == draft.id && model.configuration.showStateInMenuBar
+    private var isPinnedInMenuBar: Bool {
+        model.primaryShortcutID == draft.id
     }
 
     private var entityState: EntityState? {
@@ -1445,10 +1289,6 @@ private struct ShortcutEditorView: View {
     }
 
     private var lightColorControlHelp: String {
-        if lightExplicitlyHasNoColor {
-            return "Cette lumière n’annonce aucun mode couleur dans Home Assistant."
-        }
-
         switch draft.lightControlPreference {
         case .automatic:
             return "Affiche la couleur uniquement lorsqu’elle est annoncée par Home Assistant."
@@ -1477,10 +1317,6 @@ private struct ShortcutEditorView: View {
     private func displayModeTitle(_ mode: ShortcutDisplayMode) -> String {
         guard mode == .automatic else { return mode.title }
         return "Automatique — \(detectedControlKind.title)"
-    }
-
-    private var savedShortcut: EntityShortcut {
-        model.shortcuts.first(where: { $0.id == draft.id }) ?? draft
     }
 
     private var isNumericState: Bool {
@@ -1745,15 +1581,7 @@ private struct GeneralSettingsView: View {
             }
 
             Section {
-                Toggle("Afficher le texte de l’état", isOn: menuBarStateBinding)
-                Picker("Entité affichée", selection: primaryBinding) {
-                    Text("Premier raccourci").tag(UUID?.none)
-                    ForEach(model.shortcuts) { shortcut in
-                        ShortcutPickerLabel(shortcut: shortcut)
-                            .tag(UUID?.some(shortcut.id))
-                    }
-                }
-                .disabled(model.shortcuts.isEmpty)
+                Toggle("Afficher l’état du raccourci dans la barre des menus", isOn: menuBarStateBinding)
             } header: {
                 Text("Icône de la barre des menus")
             }
@@ -1777,30 +1605,24 @@ private struct GeneralSettingsView: View {
             }
 
             Section {
-                Picker("Actualiser les états", selection: updateModeBinding) {
-                    ForEach(StateUpdateMode.allCases) { mode in
-                        Text(mode.title).tag(mode)
+                DisclosureGroup("Fréquence d’actualisation") {
+                    Picker("Mode", selection: updateModeBinding) {
+                        ForEach(StateUpdateMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
                     }
-                }
-                if model.configuration.stateUpdateMode == .periodic {
-                    Picker("Intervalle", selection: updateIntervalBinding) {
-                        timeOptions([5, 10, 30, 60, 300], current: model.configuration.stateUpdateInterval)
-                    }
-                } else {
-                    DisclosureGroup("Options avancées") {
-                        Picker("Délai maximal entre les nouvelles tentatives", selection: fallbackIntervalBinding) {
+                    if model.configuration.stateUpdateMode == .periodic {
+                        Picker("Intervalle", selection: updateIntervalBinding) {
+                            timeOptions([5, 10, 30, 60, 300], current: model.configuration.stateUpdateInterval)
+                        }
+                    } else {
+                        Picker("Délai maximal de reconnexion", selection: fallbackIntervalBinding) {
                             timeOptions([30, 60, 120, 300], current: model.configuration.fallbackRefreshInterval)
                         }
                     }
                 }
             } header: {
                 Text("Synchronisation")
-            } footer: {
-                if model.configuration.stateUpdateMode == .stateChanges {
-                    Text("Le temps réel reçoit les changements envoyés par Home Assistant et limite les requêtes.")
-                } else {
-                    Text("Un intervalle plus long réduit le trafic réseau et les réveils du Mac.")
-                }
             }
         }
         .formStyle(.grouped)
@@ -1818,10 +1640,6 @@ private struct GeneralSettingsView: View {
             Text(Duration.seconds(seconds).formatted(.units(allowed: [.minutes, .seconds], width: .wide)))
                 .tag(seconds)
         }
-    }
-
-    private var primaryBinding: Binding<UUID?> {
-        Binding(get: { model.primaryShortcutID }, set: { model.setPrimaryShortcut($0) })
     }
 
     private var launchAtLoginBinding: Binding<Bool> {
@@ -1857,61 +1675,35 @@ private struct GeneralSettingsView: View {
     }
 }
 
-private struct ShortcutPickerLabel: View {
-    @Environment(AppModel.self) private var model
-    let shortcut: EntityShortcut
-
-    var body: some View {
-        Text(shortcut.trimmedName ?? model.state(for: shortcut.entityID)?.friendlyName ?? shortcut.entityID)
-    }
-}
-
 private struct AboutView: View {
     var body: some View {
-        ScrollView {
-            VStack(spacing: 22) {
-                appMark
-
-                VStack(spacing: 4) {
-                    Text("HA Tray")
-                        .font(.title.bold())
-                    Text("Home Assistant dans votre barre des menus")
-                        .foregroundStyle(.secondary)
-                    Text(versionTitle)
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                }
-
-                Text("macOS 14 ou ultérieur · Apple silicon")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-
-                HStack(spacing: 10) {
-                    Link("Home Assistant", destination: URL(string: "https://www.home-assistant.io/")!)
-                        .buttonStyle(.bordered)
+        Form {
+            Section {
+                HStack(spacing: 14) {
+                    Image(nsImage: NSApplication.shared.applicationIconImage)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: 56, height: 56)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("HA Tray")
+                            .font(.title2.weight(.semibold))
+                        Text("macOS 14 ou ultérieur · Apple silicon")
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
                     Link("Code source", destination: GitHubReleases.releasesURL.deletingLastPathComponent())
-                        .buttonStyle(.bordered)
                 }
+                .padding(.vertical, 4)
             }
-            .padding(40)
-            .frame(maxWidth: .infinity)
+
+            UpdateSettingsSections()
+
+            Section {
+                Link("Documentation Home Assistant", destination: URL(string: "https://www.home-assistant.io/")!)
+            }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private var appMark: some View {
-        Image(nsImage: NSApplication.shared.applicationIconImage)
-            .resizable()
-            .interpolation(.high)
-            .frame(width: 96, height: 96)
-            .accessibilityLabel("Icône HA Tray")
-    }
-
-    private var versionTitle: String {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-            ?? "—"
-        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
-            ?? "—"
-        return "Version \(version) (\(build))"
+        .formStyle(.grouped)
+        .padding(.horizontal, 12)
     }
 }

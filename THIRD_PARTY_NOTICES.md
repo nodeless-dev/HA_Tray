@@ -1,5 +1,11 @@
 # Third-party notices
 
+## Sparkle
+
+Distribution builds with in-app updates include Sparkle. Its license and
+third-party notices ship in the app as `Sparkle-LICENSE.txt` and are available
+in the [Sparkle repository](https://github.com/sparkle-project/Sparkle/blob/2.11.0/LICENSE).
+
 ## Itsyhome
 
 The compact menu dimensions and the custom slider implementation are adapted
