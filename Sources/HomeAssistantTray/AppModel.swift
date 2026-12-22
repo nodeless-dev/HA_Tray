@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import HomeAssistantCore
+import Observation
 import ServiceManagement
 import SwiftUI
 
@@ -17,6 +18,7 @@ struct EntityCatalogItem: Identifiable, Equatable, Sendable {
     let formattedState: String
     let domain: String
     let deviceClass: String?
+    let unitOfMeasurement: String?
 
     var id: String { entityID }
 
@@ -27,6 +29,7 @@ struct EntityCatalogItem: Identifiable, Equatable, Sendable {
         formattedState = EntityPresentation.formattedState(state)
         domain = state.domain
         deviceClass = state.deviceClass
+        unitOfMeasurement = state.unitOfMeasurement
     }
 }
 
@@ -36,7 +39,15 @@ private struct PreparedEntityCatalog: Sendable {
 }
 
 @MainActor
-final class AppModel: ObservableObject {
+@Observable
+private final class TrackedEntityState {
+    // A view that reads one entity should only be invalidated by that entity.
+    var value: EntityState?
+}
+
+@MainActor
+@Observable
+final class AppModel {
     enum ConnectionStatus: Equatable {
         case unconfigured
         case connecting
@@ -52,7 +63,7 @@ final class AppModel: ObservableObject {
             case .connected(let route, let realtime):
                 "\(route.title) · \(realtime ? "temps réel" : "actualisation périodique")"
             case .idle(let route):
-                "\(route.title) · aucun raccourci"
+                "\(route.title) · en attente d’entités"
             case .offline: "Hors ligne"
             case .unauthorized: "Jeton refusé"
             }
@@ -79,22 +90,22 @@ final class AppModel: ObservableObject {
         let message: String
     }
 
-    @Published var configuration: AppConfiguration
-    @Published private(set) var shortcuts: [EntityShortcut]
-    @Published private(set) var categories: [ShortcutCategory]
-    @Published private(set) var automaticMenuCategories: AutomaticMenuCategories = .empty
-    @Published private(set) var states: [String: EntityState] = [:]
-    @Published private(set) var allEntities: [EntityCatalogItem] = []
-    @Published private(set) var isLoadingEntityCatalog = false
-    @Published private(set) var entityCatalogError: String?
-    @Published private(set) var connectionStatus: ConnectionStatus = .unconfigured
-    @Published private(set) var activeURL: URL?
-    @Published private(set) var busyEntityIDs: Set<String> = []
-    @Published private var lastSuccessfulUpdate: Date? = nil
-    @Published var primaryShortcutID: UUID?
-    @Published var lastError: String?
-    @Published var testResult: TestResult?
-    @Published var isTestingConnection = false
+    var configuration: AppConfiguration
+    private(set) var shortcuts: [EntityShortcut]
+    private(set) var categories: [ShortcutCategory]
+    private(set) var automaticMenuCategories: AutomaticMenuCategories = .empty
+    private var entityStates: [String: TrackedEntityState] = [:]
+    private(set) var allEntities: [EntityCatalogItem] = []
+    private(set) var isLoadingEntityCatalog = false
+    private(set) var entityCatalogError: String?
+    private(set) var connectionStatus: ConnectionStatus = .unconfigured
+    private(set) var activeURL: URL?
+    private(set) var busyEntityIDs: Set<String> = []
+    private var lastSuccessfulUpdate: Date? = nil
+    var primaryShortcutID: UUID?
+    var lastError: String?
+    var testResult: TestResult?
+    var isTestingConnection = false
 
     private(set) var token: String
 
@@ -105,32 +116,32 @@ final class AppModel: ObservableObject {
     private let defaults: UserDefaults
     private let keychain: KeychainStore
 
-    private var connectionTask: Task<Void, Never>?
-    private var refreshTask: Task<Void, Never>?
-    private var connectionTestTask: Task<Void, Never>?
-    private var catalogFetchTask: Task<[EntityState], Error>?
-    private var catalogSortTask: Task<PreparedEntityCatalog, Never>?
-    private var catalogReleaseTask: Task<Void, Never>?
-    private var connectionTestID: UUID?
-    private var networkTask: Task<Void, Never>?
-    private var systemReconnectTask: Task<Void, Never>?
-    private var wakeObserver: NSObjectProtocol?
-    private var sleepObserver: NSObjectProtocol?
-    private var isSystemSleeping = false
-    private var hasStarted = false
-    private var temporarilyExcludedEndpoints: [URL: ContinuousClock.Instant] = [:]
-    private var connectionGeneration: UInt64 = 0
-    private var pendingActions: [String: PendingAction] = [:]
-    private var queuedServiceCalls: [String: QueuedServiceCall] = [:]
-    private var catalogLoadID: UUID?
-    private var catalogEndpoint: URL?
-    private var catalogLoadedAt: ContinuousClock.Instant?
-    private var automaticMenuMetadata: HomeAssistantMenuMetadata?
-    private var automaticMenuMetadataEndpoint: URL?
-    private var automaticMenuMetadataLoadedAt: ContinuousClock.Instant?
+    @ObservationIgnored private var connectionTask: Task<Void, Never>?
+    @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    @ObservationIgnored private var connectionTestTask: Task<Void, Never>?
+    @ObservationIgnored private var catalogFetchTask: Task<[EntityState], Error>?
+    @ObservationIgnored private var catalogSortTask: Task<PreparedEntityCatalog, Never>?
+    @ObservationIgnored private var catalogReleaseTask: Task<Void, Never>?
+    @ObservationIgnored private var connectionTestID: UUID?
+    @ObservationIgnored private var networkTask: Task<Void, Never>?
+    @ObservationIgnored private var systemReconnectTask: Task<Void, Never>?
+    @ObservationIgnored private var wakeObserver: NSObjectProtocol?
+    @ObservationIgnored private var sleepObserver: NSObjectProtocol?
+    @ObservationIgnored private var isSystemSleeping = false
+    @ObservationIgnored private var hasStarted = false
+    @ObservationIgnored private var temporarilyExcludedEndpoints: [URL: ContinuousClock.Instant] = [:]
+    @ObservationIgnored private var connectionGeneration: UInt64 = 0
+    @ObservationIgnored private var pendingActions: [String: PendingAction] = [:]
+    @ObservationIgnored private var queuedServiceCalls: [String: QueuedServiceCall] = [:]
+    @ObservationIgnored private var catalogLoadID: UUID?
+    @ObservationIgnored private var catalogEndpoint: URL?
+    @ObservationIgnored private var catalogLoadedAt: ContinuousClock.Instant?
+    @ObservationIgnored private var automaticMenuMetadata: HomeAssistantMenuMetadata?
+    @ObservationIgnored private var automaticMenuMetadataEndpoint: URL?
+    @ObservationIgnored private var automaticMenuMetadataLoadedAt: ContinuousClock.Instant?
     private var automaticAreaIDsByEntityID: [String: String] = [:]
-    private var automaticMenuMetadataTask: Task<Void, Never>?
-    private var trackedEntityIDs: Set<String> = []
+    @ObservationIgnored private var automaticMenuMetadataTask: Task<Void, Never>?
+    @ObservationIgnored private var trackedEntityIDs: Set<String> = []
     private let monotonicClock = ContinuousClock()
 
     private struct PendingAction {
@@ -171,8 +182,7 @@ final class AppModel: ObservableObject {
         self.shortcuts = repairedShortcuts
         self.primaryShortcutID = defaults.string(forKey: Self.primaryShortcutKey).flatMap(UUID.init(uuidString:))
         self.token = (try? keychain.load(account: Self.tokenAccount)) ?? ""
-        self.trackedEntityIDs = Set(shortcuts.map(\.entityID))
-            .union(configuration.categoryFooterSensorEntityIDs)
+        rebuildTrackedEntityIDs()
 
         if repairedShortcuts != loadedShortcuts {
             Self.encode(repairedShortcuts, forKey: Self.shortcutsKey, defaults: defaults)
@@ -207,8 +217,8 @@ final class AppModel: ObservableObject {
         return shortcuts.first
     }
 
-    var categoryFooterStates: [EntityState] {
-        configuration.categoryFooterSensorEntityIDs.compactMap { states[$0] }
+    func state(for entityID: String) -> EntityState? {
+        entityStates[entityID]?.value
     }
 
     /// Returns only the selected footer sensors belonging to a room. Domain
@@ -218,20 +228,20 @@ final class AppModel: ObservableObject {
         guard case .area(let areaID) = category.kind else { return [] }
         return configuration.categoryFooterSensorEntityIDs.compactMap { entityID in
             guard automaticAreaIDsByEntityID[entityID] == areaID else { return nil }
-            return states[entityID]
+            return state(for: entityID)
         }
     }
 
     var menuBarSymbol: String {
         guard let shortcut = primaryShortcut else { return "house" }
-        return EntityPresentation.symbol(for: states[shortcut.entityID], shortcut: shortcut)
+        return EntityPresentation.symbol(for: state(for: shortcut.entityID), shortcut: shortcut)
     }
 
     var menuBarState: String? {
         guard configuration.showStateInMenuBar,
               let shortcut = primaryShortcut else { return nil }
         return EntityPresentation.formattedState(
-            states[shortcut.entityID],
+            state(for: shortcut.entityID),
             decimalPlaces: shortcut.decimalPlaces
         )
     }
@@ -327,8 +337,6 @@ final class AppModel: ObservableObject {
         if !configuration.categoryViewEnabled {
             automaticMenuCategories = .empty
         }
-        let trimmedStates = states.filter { trackedEntityIDs.contains($0.key) }
-        if trimmedStates != states { states = trimmedStates }
         connectionTask = Task { [weak self] in
             guard let self else { return }
             await self.webSocket.disconnect()
@@ -441,9 +449,6 @@ final class AppModel: ObservableObject {
                     }
                 }
 
-                // Sort the single compact buffer in place. Previous versions
-                // allocated a tuple array, a second sorted tuple array and a
-                // third EntityState array at the peak of catalog loading.
                 items.sort { lhs, rhs in
                     let nameOrder = lhs.friendlyName.localizedStandardCompare(rhs.friendlyName)
                     if nameOrder != .orderedSame { return nameOrder == .orderedAscending }
@@ -499,10 +504,11 @@ final class AppModel: ObservableObject {
     /// picker shortly after dismissal remains instant, while a long-running
     /// menu-bar session eventually returns all catalog memory to the system.
     func endUsingEntityCatalog() {
+        cancelEntityCatalogWork()
         catalogReleaseTask?.cancel()
         catalogReleaseTask = Task { @MainActor [weak self] in
             do {
-                try await Task.sleep(for: .seconds(300))
+                try await Task.sleep(for: .seconds(30), tolerance: .seconds(3))
             } catch {
                 return
             }
@@ -534,14 +540,11 @@ final class AppModel: ObservableObject {
             configuration = newConfiguration
             rebuildTrackedEntityIDs()
             if shouldInvalidateCatalog {
+                for entry in entityStates.values where entry.value != nil { entry.value = nil }
+                lastSuccessfulUpdate = nil
                 catalogReleaseTask?.cancel()
                 catalogReleaseTask = nil
-                catalogLoadID = nil
-                catalogFetchTask?.cancel()
-                catalogFetchTask = nil
-                catalogSortTask?.cancel()
-                catalogSortTask = nil
-                isLoadingEntityCatalog = false
+                cancelEntityCatalogWork()
                 entityCatalogError = nil
                 allEntities = []
                 catalogEndpoint = nil
@@ -812,6 +815,7 @@ final class AppModel: ObservableObject {
     func updateCategoryViewEnabled(_ enabled: Bool) {
         guard configuration.categoryViewEnabled != enabled else { return }
         configuration.categoryViewEnabled = enabled
+        rebuildTrackedEntityIDs()
         if enabled {
             rebuildAutomaticMenuCategories()
         } else {
@@ -825,10 +829,18 @@ final class AppModel: ObservableObject {
         let normalized = AppConfiguration.normalizedEntityIDs(entityIDs)
         guard configuration.categoryFooterSensorEntityIDs != normalized else { return }
         configuration.categoryFooterSensorEntityIDs = normalized
-        rebuildTrackedEntityIDs()
+        let trackingChanged = rebuildTrackedEntityIDs()
         rebuildAutomaticMenuCategories()
         persistConfiguration()
-        reconnect()
+        if trackingChanged { reconnect() }
+    }
+
+    func updateEnergyWidget(_ widget: EnergyWidgetConfiguration) {
+        guard configuration.energyWidget != widget else { return }
+        configuration.energyWidget = widget
+        let trackingChanged = rebuildTrackedEntityIDs()
+        persistConfiguration()
+        if trackingChanged { reconnect() }
     }
 
     func updateFallbackRefreshInterval(_ value: Double) {
@@ -857,7 +869,7 @@ final class AppModel: ObservableObject {
     }
 
     func performAction(for shortcut: EntityShortcut, desiredState: Bool? = nil) {
-        guard let entity = states[shortcut.entityID],
+        guard let entity = state(for: shortcut.entityID),
               let call = EntityPresentation.action(
                 for: desiredState,
                 state: entity,
@@ -867,7 +879,7 @@ final class AppModel: ObservableObject {
     }
 
     func performServiceCall(_ call: ServiceCall, for shortcut: EntityShortcut) {
-        guard let entity = states[shortcut.entityID],
+        guard let entity = state(for: shortcut.entityID),
               let activeURL,
               connectionStatus.isConnected,
               entity.canReceiveCommands else { return }
@@ -916,7 +928,7 @@ final class AppModel: ObservableObject {
                 self.receive(changed)
                 if changed.isEmpty {
                     try await Task.sleep(for: .milliseconds(250))
-                    if self.states[entity.entityID] == stateBeforeAction {
+                    if self.state(for: entity.entityID) == stateBeforeAction {
                         let refreshed = try await self.api.fetchState(
                             entityID: entity.entityID,
                             baseURL: activeURL,
@@ -935,7 +947,7 @@ final class AppModel: ObservableObject {
                     // shortcut: wait up to five seconds for cloud state, revisit if integrations routinely take longer.
                     while clock.now < deadline,
                           self.queuedServiceCalls[entity.entityID] == nil,
-                          let state = self.states[entity.entityID], state.canReceiveCommands,
+                          let state = self.state(for: entity.entityID), state.canReceiveCommands,
                           call.stateConfirmation(in: state) == false {
                         try await Task.sleep(for: .milliseconds(100))
                     }
@@ -1120,7 +1132,7 @@ final class AppModel: ObservableObject {
                     case .stateChanged(let state):
                         receive(state)
                     case .stateRemoved(let entityID):
-                        receive([], removing: [entityID])
+                        if removeState(for: entityID) { markSuccessfulUpdate() }
                     case .resyncRequired(let sequence):
                         guard sequence > lastResyncSequence else { break }
                         // One snapshot covers all overflows observed before it starts;
@@ -1182,7 +1194,7 @@ final class AppModel: ObservableObject {
             do {
                 try await Task.sleep(
                     for: .seconds(configuration.stateUpdateInterval),
-                    tolerance: .milliseconds(250)
+                    tolerance: .seconds(configuration.stateUpdateInterval / 10)
                 )
             } catch {
                 throw CancellationError()
@@ -1307,9 +1319,28 @@ final class AppModel: ObservableObject {
         throw CancellationError()
     }
 
-    @discardableResult
-    private func receive(_ state: EntityState) -> Bool {
-        receive([state])
+    private func receive(_ state: EntityState) {
+        if store(state) { markSuccessfulUpdate() }
+    }
+
+    private func store(_ state: EntityState) -> Bool {
+        guard let entry = entityStates[state.entityID] else { return false }
+        if let existing = entry.value {
+            if let existingDate = existing.lastUpdated,
+               let incomingDate = state.lastUpdated,
+               existingDate > incomingDate {
+                return false
+            }
+            if existing == state { return false }
+        }
+        entry.value = state
+        return true
+    }
+
+    private func removeState(for entityID: String) -> Bool {
+        guard let entry = entityStates[entityID], entry.value != nil else { return false }
+        entry.value = nil
+        return true
     }
 
     @discardableResult
@@ -1317,31 +1348,15 @@ final class AppModel: ObservableObject {
         _ incoming: [EntityState],
         removing entityIDsToRemove: Set<String> = []
     ) -> Bool {
-        guard !incoming.isEmpty || !entityIDsToRemove.isEmpty else { return false }
-        var updatedStates = states
         var didChange = false
-
-        for entityID in entityIDsToRemove where updatedStates.removeValue(forKey: entityID) != nil {
-            didChange = true
+        for entityID in entityIDsToRemove {
+            if removeState(for: entityID) { didChange = true }
         }
-
-        for state in incoming where trackedEntityIDs.contains(state.entityID) {
-            if let existing = updatedStates[state.entityID] {
-                if existing == state { continue }
-                if let existingDate = existing.lastUpdated,
-                   let incomingDate = state.lastUpdated,
-                   existingDate > incomingDate {
-                    continue
-                }
-            }
-            updatedStates[state.entityID] = state
-            didChange = true
+        for state in incoming {
+            if store(state) { didChange = true }
         }
-
-        guard didChange else { return false }
-        states = updatedStates
-        markSuccessfulUpdate()
-        return true
+        if didChange { markSuccessfulUpdate() }
+        return didChange
     }
 
     /// The exact state remains real time, but the diagnostic timestamp does
@@ -1411,9 +1426,19 @@ final class AppModel: ObservableObject {
             : .failure(.transport("aucune adresse configurée n’est joignable"))
     }
 
-    private func rebuildTrackedEntityIDs() {
-        trackedEntityIDs = Set(shortcuts.map(\.entityID))
-            .union(configuration.categoryFooterSensorEntityIDs)
+    @discardableResult
+    private func rebuildTrackedEntityIDs() -> Bool {
+        var ids = Set(shortcuts.map(\.entityID)).union(configuration.energyWidget.activeEntityIDs)
+        if configuration.categoryViewEnabled {
+            ids.formUnion(configuration.categoryFooterSensorEntityIDs)
+        }
+        guard ids != trackedEntityIDs else { return false }
+        var entries = entityStates
+        for id in trackedEntityIDs.subtracting(ids) { entries[id] = nil }
+        for id in ids.subtracting(trackedEntityIDs) { entries[id] = TrackedEntityState() }
+        trackedEntityIDs = ids
+        entityStates = entries
+        return true
     }
 
     private func rebuildAutomaticMenuCategories() {

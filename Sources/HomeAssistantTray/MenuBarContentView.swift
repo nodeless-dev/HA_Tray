@@ -3,7 +3,7 @@ import HomeAssistantCore
 import SwiftUI
 
 struct MenuBarContentView: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @Environment(\.openHASettings) private var openSettings
     @Environment(\.dismiss) private var dismiss
     @State private var shortcutPendingDeletion: EntityShortcut?
@@ -71,11 +71,21 @@ struct MenuBarContentView: View {
 
     private var panelContent: some View {
         VStack(spacing: 0) {
+            let widget = model.configuration.energyWidget
+            if model.isConfigured, widget.isEnabled {
+                MenuEnergyWidget(configuration: widget) {
+                    SettingsNavigation.show(.energy)
+                    presentSettings()
+                }
+
+                if !model.shortcuts.isEmpty { sectionDivider }
+            }
+
             Group {
                 if !model.isConfigured {
                     onboarding
                 } else if model.shortcuts.isEmpty {
-                    emptyShortcuts
+                    if !widget.isEnabled { emptyShortcuts }
                 } else {
                     shortcutContent
                 }
@@ -341,7 +351,7 @@ struct MenuBarContentView: View {
     private func heroShortcut(_ shortcut: EntityShortcut) -> some View {
         HeroShortcutView(
             shortcut: shortcut,
-            state: model.states[shortcut.entityID],
+            state: model.state(for: shortcut.entityID),
             isBusy: model.busyEntityIDs.contains(shortcut.entityID),
             isConnected: model.connectionStatus.isConnected && model.activeURL != nil,
             expandedLightShortcutID: $expandedLightShortcutID,
@@ -382,7 +392,7 @@ struct MenuBarContentView: View {
         ForEach(listedShortcuts) { shortcut in
             ShortcutRowView(
                 shortcut: shortcut,
-                state: model.states[shortcut.entityID],
+                state: model.state(for: shortcut.entityID),
                 isBusy: model.busyEntityIDs.contains(shortcut.entityID),
                 isConnected: model.connectionStatus.isConnected && model.activeURL != nil,
                 expandedLightShortcutID: $expandedLightShortcutID,
@@ -458,7 +468,7 @@ struct MenuBarContentView: View {
     }
 
     private func shortcutDisplayName(_ shortcut: EntityShortcut) -> String {
-        shortcut.trimmedName ?? model.states[shortcut.entityID]?.friendlyName ?? shortcut.entityID
+        shortcut.trimmedName ?? model.state(for: shortcut.entityID)?.friendlyName ?? shortcut.entityID
     }
 
     private func presentSettings() {

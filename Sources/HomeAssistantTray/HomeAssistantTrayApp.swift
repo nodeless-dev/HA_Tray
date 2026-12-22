@@ -14,21 +14,22 @@ private final class HAApplicationDelegate: NSObject, NSApplicationDelegate {
 @main
 struct HomeAssistantTrayApp: App {
     @NSApplicationDelegateAdaptor(HAApplicationDelegate.self) private var appDelegate
-    @StateObject private var model = AppModel()
+    @State private var model = AppModel()
+    @State private var updates = AppUpdates()
     @StateObject private var settingsCoordinator = SettingsWindowCoordinator()
     @State private var handledLaunchArguments = false
 
     var body: some Scene {
         MenuBarExtra {
             MenuBarContentView()
-                .environmentObject(model)
+                .environment(model)
                 .environment(\.openHASettings) {
-                    settingsCoordinator.open(model: model)
+                    settingsCoordinator.open(model: model, updates: updates)
                 }
                 .task { model.start() }
         } label: {
             MenuBarLabelView()
-                .environmentObject(model)
+                .environment(model)
                 .task {
                     model.start()
                     appDelegate.shouldTerminate = { [weak coordinator = settingsCoordinator] in
@@ -38,8 +39,9 @@ struct HomeAssistantTrayApp: App {
                     guard !handledLaunchArguments else { return }
                     handledLaunchArguments = true
                     if ProcessInfo.processInfo.arguments.contains("--open-settings") {
-                        settingsCoordinator.open(model: model)
+                        settingsCoordinator.open(model: model, updates: updates)
                     }
+                    await updates.checkAtLaunchIfNeeded()
                 }
             .background(StatusItemAnchor())
         }
@@ -49,7 +51,7 @@ struct HomeAssistantTrayApp: App {
 }
 
 private struct MenuBarLabelView: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
 
     @ViewBuilder
     var body: some View {
@@ -79,7 +81,7 @@ private struct MenuBarLabelView: View {
 
     private var accessibilityLabel: String {
         if let shortcut = model.primaryShortcut,
-           let state = model.states[shortcut.entityID] {
+           let state = model.state(for: shortcut.entityID) {
             return "Home Assistant, \(state.friendlyName), \(EntityPresentation.formattedState(state, decimalPlaces: shortcut.decimalPlaces))"
         }
         return "Home Assistant"

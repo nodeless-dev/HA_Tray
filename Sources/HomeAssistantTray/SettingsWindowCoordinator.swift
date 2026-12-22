@@ -21,7 +21,7 @@ final class SettingsWindowCoordinator: NSObject, ObservableObject, NSWindowDeleg
         UserDefaults.standard.set(false, forKey: SettingsNavigation.addShortcutKey)
     }
 
-    func open(model: AppModel) {
+    func open(model: AppModel, updates: AppUpdates) {
         cancelScheduledWindowRelease()
         demoteTask?.cancel()
         demoteTask = nil
@@ -29,7 +29,7 @@ final class SettingsWindowCoordinator: NSObject, ObservableObject, NSWindowDeleg
             NSLog("HA Tray: impossible d’activer temporairement l’icône du Dock")
         }
 
-        let settingsWindow = makeWindowIfNeeded(model: model)
+        let settingsWindow = makeWindowIfNeeded(model: model, updates: updates)
         NSApplication.shared.unhide(nil)
         if settingsWindow.isMiniaturized {
             settingsWindow.deminiaturize(nil)
@@ -45,14 +45,15 @@ final class SettingsWindowCoordinator: NSObject, ObservableObject, NSWindowDeleg
         return !settingsWindow.isVisible
     }
 
-    private func makeWindowIfNeeded(model: AppModel) -> NSWindow {
+    private func makeWindowIfNeeded(model: AppModel, updates: AppUpdates) -> NSWindow {
         if let settingsWindow { return settingsWindow }
 
         let rootView = SettingsView(titleAction: { [weak self] title in
             self?.settingsWindow?.title = title
             self?.settingsWindow?.subtitle = ""
         })
-            .environmentObject(model)
+            .environment(model)
+            .environment(updates)
             .environment(\.reportHASettingsDirty) { [weak self] isDirty in
                 self?.settingsAreDirty = isDirty
             }
@@ -69,7 +70,9 @@ final class SettingsWindowCoordinator: NSObject, ObservableObject, NSWindowDeleg
         let toolbar = NSToolbar(identifier: NSToolbar.Identifier("HA_Tray_Settings_Toolbar"))
         toolbar.displayMode = .iconOnly
         toolbar.allowsUserCustomization = false
-        toolbar.showsBaselineSeparator = false
+        if #unavailable(macOS 15) {
+            toolbar.showsBaselineSeparator = false
+        }
         window.toolbar = toolbar
         window.tabbingMode = .disallowed
         window.autorecalculatesKeyViewLoop = true

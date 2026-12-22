@@ -25,17 +25,8 @@ public enum StateUpdateMode: String, Codable, CaseIterable, Identifiable, Sendab
 
     public var title: String {
         switch self {
-        case .stateChanges: "Quand l’état change"
-        case .periodic: "Toutes les X secondes"
-        }
-    }
-
-    public var detail: String {
-        switch self {
-        case .stateChanges:
-            "Mise à jour instantanée par WebSocket, avec très peu de trafic."
-        case .periodic:
-            "Interroge uniquement les raccourcis à l’intervalle choisi."
+        case .stateChanges: "Temps réel"
+        case .periodic: "À intervalle régulier"
         }
     }
 }
@@ -60,6 +51,7 @@ public struct AppConfiguration: Codable, Equatable, Sendable {
     /// Values are normalized at the persistence boundary to keep the live
     /// subscription free of duplicates and malformed entity identifiers.
     public var categoryFooterSensorEntityIDs: [String]
+    public var energyWidget: EnergyWidgetConfiguration
 
     public init(
         localURL: String = "http://homeassistant.local:8123",
@@ -74,7 +66,8 @@ public struct AppConfiguration: Codable, Equatable, Sendable {
         allowInsecureLocalHTTP: Bool = false,
         trustedWiFiName: String = "",
         categoryViewEnabled: Bool = false,
-        categoryFooterSensorEntityIDs: [String] = []
+        categoryFooterSensorEntityIDs: [String] = [],
+        energyWidget: EnergyWidgetConfiguration = EnergyWidgetConfiguration()
     ) {
         self.localURL = localURL
         self.remoteURL = remoteURL
@@ -89,6 +82,7 @@ public struct AppConfiguration: Codable, Equatable, Sendable {
         self.trustedWiFiName = trustedWiFiName
         self.categoryViewEnabled = categoryViewEnabled
         self.categoryFooterSensorEntityIDs = Self.normalizedEntityIDs(categoryFooterSensorEntityIDs)
+        self.energyWidget = energyWidget
     }
 
     public var isConfigured: Bool {
@@ -221,6 +215,7 @@ public struct AppConfiguration: Codable, Equatable, Sendable {
         case trustedWiFiName
         case categoryViewEnabled
         case categoryFooterSensorEntityIDs
+        case energyWidget
     }
 
     public init(from decoder: Decoder) throws {
@@ -247,7 +242,9 @@ public struct AppConfiguration: Codable, Equatable, Sendable {
             categoryFooterSensorEntityIDs: try container.decodeIfPresent(
                 [String].self,
                 forKey: .categoryFooterSensorEntityIDs
-            ) ?? []
+            ) ?? [],
+            energyWidget: try container.decodeIfPresent(EnergyWidgetConfiguration.self, forKey: .energyWidget)
+                ?? EnergyWidgetConfiguration()
         )
     }
 }

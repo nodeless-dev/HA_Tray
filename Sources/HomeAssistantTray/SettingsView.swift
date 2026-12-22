@@ -59,6 +59,7 @@ private struct SettingsPaneTitle: View {
         VStack(alignment: .leading, spacing: 3) {
             Text(destination.title)
                 .font(.title2.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
             Text(destination.subtitle)
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -71,7 +72,9 @@ private struct SettingsPaneTitle: View {
 enum SettingsDestination: String, CaseIterable, Identifiable {
     case connection
     case shortcuts
+    case energy
     case general
+    case updates
     case about
 
     var id: Self { self }
@@ -80,16 +83,20 @@ enum SettingsDestination: String, CaseIterable, Identifiable {
         switch self {
         case .connection: "Connexion"
         case .shortcuts: "Raccourcis"
+        case .energy: "Énergie"
         case .general: "Général"
+        case .updates: "Mises à jour"
         case .about: "À propos"
         }
     }
 
     var subtitle: String {
         switch self {
-        case .connection: "Adresses, authentification et routage"
-        case .shortcuts: "Entités du panneau et de la barre des menus"
-        case .general: "Affichage, actualisation et démarrage"
+        case .connection: "Reliez HA Tray à votre serveur Home Assistant."
+        case .shortcuts: "Choisissez les entités à afficher et à contrôler."
+        case .energy: "Suivez le solaire, la consommation et la batterie dans le menu."
+        case .general: "Personnalisez le menu, la synchronisation et le démarrage."
+        case .updates: "Consultez les nouvelles versions de HA Tray sur GitHub."
         case .about: "Informations sur HA Tray"
         }
     }
@@ -98,7 +105,9 @@ enum SettingsDestination: String, CaseIterable, Identifiable {
         switch self {
         case .connection: "network"
         case .shortcuts: "square.grid.2x2"
+        case .energy: "bolt.circle"
         case .general: "gearshape"
+        case .updates: "arrow.down.circle"
         case .about: "info.circle"
         }
     }
@@ -125,16 +134,20 @@ enum SettingsNavigation {
 
 private struct SettingsSidebar: View {
     @Binding var selection: SettingsDestination?
+    @Environment(AppUpdates.self) private var updates
 
     var body: some View {
         List(selection: $selection) {
-            Section("Configuration") {
+            Section("Home Assistant") {
                 destinationRow(.connection)
                 destinationRow(.shortcuts)
+                destinationRow(.energy)
             }
 
             Section("Application") {
                 destinationRow(.general)
+                destinationRow(.updates)
+                    .badge(updates.hasUpdate ? 1 : 0)
                 destinationRow(.about)
             }
         }
@@ -150,15 +163,13 @@ private struct SettingsSidebar: View {
 
     private func destinationRow(_ destination: SettingsDestination) -> some View {
         Label(destination.title, systemImage: destination.symbol)
-        .padding(.vertical, 3)
-        .tag(destination)
-        .accessibilityElement(children: .combine)
-        .accessibilityHint(Text(verbatim: "Affiche les réglages \(destination.title.lowercased())"))
+            .padding(.vertical, 3)
+            .tag(destination)
     }
 }
 
 private struct SidebarConnectionSummary: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @Environment(\.appearsActive) private var appearsActive
 
     var body: some View {
@@ -220,7 +231,7 @@ private struct SidebarConnectionSummary: View {
 private struct SettingsDetail: View {
     let destination: SettingsDestination
     let titleAction: (String) -> Void
-    @State private var visited: Set<SettingsDestination> = []
+    @State private var hasOpenedConnection = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -234,44 +245,32 @@ private struct SettingsDetail: View {
             Divider()
 
             ZStack {
-                detailLayer(.connection) {
+                // Keep the connection draft when visiting other sections.
+                if destination == .connection || hasOpenedConnection {
                     ConnectionSettingsView()
+                        .opacity(destination == .connection ? 1 : 0)
+                        .disabled(destination != .connection)
+                        .accessibilityHidden(destination != .connection)
                 }
-                detailLayer(.shortcuts) {
+                switch destination {
+                case .connection: EmptyView()
+                case .shortcuts:
                     ShortcutSettingsView {
                         let selected = UserDefaults.standard.string(forKey: SettingsNavigation.destinationKey)
                             .flatMap(SettingsDestination.init(rawValue:)) ?? .connection
                         titleAction("\(selected.title) — HA Tray")
                     }
-                }
-                detailLayer(.general) {
-                    GeneralSettingsView()
-                }
-                detailLayer(.about) {
-                    AboutView()
+                case .energy: EnergySettingsView()
+                case .general: GeneralSettingsView()
+                case .updates: UpdateSettingsView()
+                case .about: AboutView()
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onChange(of: destination, initial: true) { _, destination in
-            visited.insert(destination)
-        }
-    }
-
-    @ViewBuilder
-    private func detailLayer<Content: View>(
-        _ layer: SettingsDestination,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        let isSelected = destination == layer
-        if isSelected || visited.contains(layer) {
-            content()
-            .opacity(isSelected ? 1 : 0)
-            .allowsHitTesting(isSelected)
-            .disabled(!isSelected)
-            .accessibilityHidden(!isSelected)
-            .zIndex(isSelected ? 1 : 0)
+            if destination == .connection { hasOpenedConnection = true }
         }
     }
 }
@@ -296,7 +295,7 @@ private struct ConnectionActionButtonStyle: ViewModifier {
 }
 
 private struct ConnectionSettingsView: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @Environment(\.reportHASettingsDirty) private var reportDirty
     @State private var draft = AppConfiguration()
     @State private var token = ""
@@ -309,67 +308,28 @@ private struct ConnectionSettingsView: View {
 
     var body: some View {
         Form {
-            Section("Routage") {
-                Picker("Mode de connexion", selection: $draft.connectionMode) {
+            Section("Serveur") {
+                Picker("Connexion", selection: $draft.connectionMode) {
                     ForEach(ConnectionMode.allCases) { mode in
                         Text(mode.title).tag(mode)
                     }
                 }
-                .pickerStyle(.segmented)
 
-                Text("En mode automatique, HA Tray essaie brièvement l’adresse locale puis utilise l’adresse distante. La sélection est réévaluée après chaque changement de réseau ou sortie de veille.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Section("Adresses") {
-                TextField("Adresse locale", text: $draft.localURL, prompt: Text("http://homeassistant.local:8123"))
-                    .textContentType(.URL)
-                TextField("Adresse distante", text: $draft.remoteURL, prompt: Text("https://…"))
-                    .textContentType(.URL)
-
-                Toggle("Autoriser HTTP uniquement sur ce nom de Wi-Fi", isOn: $draft.allowInsecureLocalHTTP)
-                if draft.allowInsecureLocalHTTP {
-                    HStack {
-                        TextField("Nom exact du Wi-Fi", text: $draft.trustedWiFiName)
-                        Button {
-                            captureWiFi()
-                        } label: {
-                            if isReadingWiFi {
-                                ProgressView()
-                                    .controlSize(.small)
-                                    .accessibilityLabel("Lecture du réseau Wi-Fi en cours")
-                            } else {
-                                Text("Utiliser le Wi-Fi actuel")
-                            }
-                        }
-                        .disabled(isReadingWiFi)
-                    }
-                    if let wifiMessage {
-                        Text(wifiMessage)
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                    }
+                if draft.connectionMode != .remoteOnly {
+                    TextField("Adresse locale", text: $draft.localURL, prompt: Text("http://homeassistant.local:8123"))
+                        .textContentType(.URL)
                 }
-                if draft.normalizedLocalURL?.scheme == "http" {
-                    HStack(alignment: .firstTextBaseline, spacing: 7) {
-                        Image(systemName: draft.connectionMode == .remoteOnly
-                              ? "info.circle" : "exclamationmark.triangle.fill")
-                            .foregroundStyle(draft.connectionMode == .remoteOnly ? Color.secondary : Color.orange)
-                        Text(localHTTPNotice)
-                            .foregroundStyle(.secondary)
-                    }
-                    .font(.caption)
+                if draft.connectionMode != .localOnly {
+                    TextField("Adresse distante", text: $draft.remoteURL, prompt: Text("https://…"))
+                        .textContentType(.URL)
                 }
-
-                if let remote = draft.normalizedRemoteURL, remote.scheme != "https" {
-                    Label("L’accès distant doit utiliser HTTPS pour protéger votre jeton.", systemImage: "exclamationmark.triangle.fill")
+                if draft.connectionMode != .localOnly,
+                   let remote = draft.normalizedRemoteURL, remote.scheme != "https" {
+                    Label("Utilisez une adresse HTTPS pour l’accès distant.", systemImage: "exclamationmark.triangle.fill")
                         .font(.caption)
                         .foregroundStyle(.orange)
                 }
             }
-
             Section("Authentification") {
                 SecureField("Jeton d’accès longue durée", text: $token)
                     .textContentType(.password)
@@ -387,14 +347,53 @@ private struct ConnectionSettingsView: View {
                 }
             }
 
-            Section("Options réseau") {
-                Picker("Délai maximal", selection: $draft.requestTimeout) {
-                    Text("3 secondes").tag(3.0)
-                    Text("5 secondes").tag(5.0)
-                    Text("10 secondes").tag(10.0)
-                    Text("15 secondes").tag(15.0)
+            if draft.connectionMode != .remoteOnly && draft.normalizedLocalURL?.scheme == "http" {
+                Section("Accès local en HTTP") {
+                    Toggle("Autoriser HTTP uniquement sur ce nom de Wi-Fi", isOn: $draft.allowInsecureLocalHTTP)
+                    if draft.allowInsecureLocalHTTP {
+                        HStack {
+                            TextField("Nom exact du Wi-Fi", text: $draft.trustedWiFiName)
+                            Button {
+                                captureWiFi()
+                            } label: {
+                                if isReadingWiFi {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                        .accessibilityLabel("Lecture du réseau Wi-Fi en cours")
+                                } else {
+                                    Text("Utiliser le Wi-Fi actuel")
+                                }
+                            }
+                            .disabled(isReadingWiFi)
+                        }
+                        if let wifiMessage {
+                            Text(wifiMessage)
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                        }
+                    }
+                    Label(localHTTPNotice, systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
+            }
 
+            Section {
+                DisclosureGroup("Options avancées") {
+                    Picker("Délai de réponse maximal", selection: $draft.requestTimeout) {
+                        ForEach([3.0, 5, 10, 15], id: \.self) { seconds in
+                            Text("\(Int(seconds)) secondes").tag(seconds)
+                        }
+                    }
+                    if let url = model.activeURL {
+                        LabeledContent("Adresse active", value: url.absoluteString)
+                    }
+                    if let updated = model.lastSuccessfulUpdateTitle {
+                        LabeledContent("Dernière mise à jour", value: updated)
+                    }
+                    Button("Reconnecter Home Assistant") { model.reconnect() }
+                        .disabled(!model.isConfigured || model.connectionStatus == .connecting)
+                }
             }
         }
         .formStyle(.grouped)
@@ -447,12 +446,13 @@ private struct ConnectionSettingsView: View {
     }
 
     private var configurationToSave: AppConfiguration {
-        var merged = draft
-        merged.showStateInMenuBar = model.configuration.showStateInMenuBar
-        merged.launchAtLogin = model.configuration.launchAtLogin
-        merged.fallbackRefreshInterval = model.configuration.fallbackRefreshInterval
-        merged.stateUpdateMode = model.configuration.stateUpdateMode
-        merged.stateUpdateInterval = model.configuration.stateUpdateInterval
+        var merged = model.configuration
+        merged.connectionMode = draft.connectionMode
+        merged.localURL = draft.localURL
+        merged.remoteURL = draft.remoteURL
+        merged.requestTimeout = draft.requestTimeout
+        merged.allowInsecureLocalHTTP = draft.allowInsecureLocalHTTP
+        merged.trustedWiFiName = draft.trustedWiFiName
         return merged
     }
 
@@ -468,11 +468,8 @@ private struct ConnectionSettingsView: View {
     }
 
     private var localHTTPNotice: String {
-        if draft.connectionMode == .remoteOnly {
-            return "L’adresse locale HTTP est ignorée en mode Distante uniquement."
-        }
         if !draft.allowInsecureLocalHTTP || draft.trustedWiFiName.isEmpty {
-            return "Cette adresse n’est pas utilisée tant que l’accès HTTP local et le Wi-Fi de confiance ne sont pas configurés."
+            return "Pour utiliser cette adresse, indiquez le Wi-Fi sur lequel Home Assistant est joignable."
         }
         return "HTTP n’est pas chiffré et un nom de Wi-Fi peut être usurpé. Préférez une adresse HTTPS locale."
     }
@@ -504,7 +501,7 @@ private struct ConnectionSettingsView: View {
                     .font(.callout)
                     .lineLimit(2)
             } else if didLoad && !isDirty {
-                Label(model.isConfigured ? "Aucune modification" : "À configurer", systemImage: "info.circle")
+                Label(model.connectionStatus.title, systemImage: model.connectionStatus.isConnected ? "checkmark.circle" : "info.circle")
                     .foregroundStyle(.secondary)
                     .font(.callout)
             }
@@ -535,7 +532,7 @@ private struct ConnectionSettingsView: View {
                     .controlSize(.small)
                     .accessibilityLabel("Test de connexion en cours")
             } else {
-                Text("Tester")
+                Text("Tester la connexion")
             }
         }
         .modifier(ConnectionActionButtonStyle())
@@ -654,7 +651,7 @@ private struct ConnectionSettingsView: View {
 }
 
 private struct ShortcutSettingsView: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     let restoreWindowTitle: () -> Void
     @AppStorage(SettingsNavigation.shortcutKey) private var selectedShortcutRaw = ""
     @AppStorage(SettingsNavigation.addShortcutKey) private var showingAddSheet = false
@@ -663,31 +660,17 @@ private struct ShortcutSettingsView: View {
     var body: some View {
         HSplitView {
             VStack(spacing: 0) {
-                VStack(spacing: 8) {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("Entités")
-                                .font(.headline)
-                            Text(shortcutCountTitle)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Toggle("Catégories", isOn: categoryViewBinding)
-                            .toggleStyle(.switch)
-                            .controlSize(.small)
-                            .help("Organiser automatiquement par pièce et type d’entité")
+                HStack {
+                    Text(shortcutCountTitle)
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button {
+                        showingAddSheet = true
+                    } label: {
+                        Label("Ajouter…", systemImage: "plus")
                     }
-
-                    if model.configuration.categoryViewEnabled {
-                        HStack {
-                            Label("Capteurs en pied", systemImage: "thermometer.medium")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            footerSensorMenu
-                        }
-                    }
+                    .buttonStyle(.bordered)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
@@ -698,7 +681,7 @@ private struct ShortcutSettingsView: View {
                     ForEach(model.shortcuts) { shortcut in
                         ShortcutListLabel(
                             shortcut: shortcut,
-                            state: model.states[shortcut.entityID],
+                            state: model.state(for: shortcut.entityID),
                             isPrimary: model.primaryShortcutID == shortcut.id
                         )
                         .tag(shortcut.id)
@@ -723,16 +706,8 @@ private struct ShortcutSettingsView: View {
                 Divider()
                 HStack(spacing: 12) {
                     Button {
-                        showingAddSheet = true
-                    } label: {
-                        Image(systemName: "plus")
-                    }
-                    .help("Ajouter")
-                    .accessibilityLabel("Ajouter une entité")
-
-                    Button {
                         guard let selectedShortcutID else { return }
-                        deleteShortcut(id: selectedShortcutID)
+                        requestDeleteShortcut(id: selectedShortcutID)
                     } label: {
                         Image(systemName: "minus")
                     }
@@ -775,11 +750,16 @@ private struct ShortcutSettingsView: View {
                         .id(shortcut.id)
                 } else {
                     ContentUnavailableView {
-                        Label("Sélectionnez un raccourci", systemImage: "square.grid.2x2")
+                        Label(model.shortcuts.isEmpty ? "Aucun raccourci" : "Sélectionnez un raccourci", systemImage: "square.grid.2x2")
                     } description: {
-                        Text("Ajoutez une entité puis personnalisez son nom, son icône et son contrôle.")
+                        Text(model.shortcuts.isEmpty
+                             ? "Ajoutez une entité pour la retrouver dans le menu."
+                             : "Sélectionnez une entité pour modifier son nom, son icône ou son contrôle.")
                     } actions: {
-                        Button("Ajouter une entité") { showingAddSheet = true }
+                        if model.shortcuts.isEmpty {
+                            Button("Ajouter une entité") { showingAddSheet = true }
+                                .buttonStyle(.borderedProminent)
+                        }
                     }
                 }
             }
@@ -791,12 +771,7 @@ private struct ShortcutSettingsView: View {
         }
         .sheet(isPresented: $showingAddSheet, onDismiss: restoreWindowTitle) {
             AddShortcutView()
-                .environmentObject(model)
-        }
-        .task(id: model.configuration.categoryViewEnabled) {
-            if model.configuration.categoryViewEnabled {
-                await model.loadEntityCatalog()
-            }
+                .environment(model)
         }
         .confirmationDialog(
             "Supprimer ce raccourci ?",
@@ -815,66 +790,6 @@ private struct ShortcutSettingsView: View {
     private var shortcutCountTitle: String {
         let count = model.shortcuts.count
         return count == 1 ? "1 raccourci" : "\(count) raccourcis"
-    }
-
-    private var categoryViewBinding: Binding<Bool> {
-        Binding(
-            get: { model.configuration.categoryViewEnabled },
-            set: { model.updateCategoryViewEnabled($0) }
-        )
-    }
-
-    private var footerSensorCandidates: [EntityCatalogItem] {
-        model.allEntities.filter {
-            $0.domain == "sensor"
-                && ($0.deviceClass == "temperature" || $0.deviceClass == "humidity")
-        }
-    }
-
-    private var selectedFooterSensorIDs: Set<String> {
-        Set(model.configuration.categoryFooterSensorEntityIDs)
-    }
-
-    private var footerSensorMenu: some View {
-        Menu {
-            if model.isLoadingEntityCatalog {
-                Text("Chargement…")
-            } else if footerSensorCandidates.isEmpty {
-                Text("Aucun capteur température ou humidité")
-            } else {
-                ForEach(footerSensorCandidates) { item in
-                    Button {
-                        toggleFooterSensor(item.entityID)
-                    } label: {
-                        if selectedFooterSensorIDs.contains(item.entityID) {
-                            Label(item.friendlyName, systemImage: "checkmark")
-                        } else {
-                            Text(item.friendlyName)
-                        }
-                    }
-                }
-            }
-        } label: {
-            Text(footerSensorSelectionTitle)
-        }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
-        .help("Choisir les capteurs affichés au bas de leur pièce")
-    }
-
-    private var footerSensorSelectionTitle: String {
-        let count = model.configuration.categoryFooterSensorEntityIDs.count
-        return count == 0 ? "Choisir…" : (count == 1 ? "1 sélectionné" : "\(count) sélectionnés")
-    }
-
-    private func toggleFooterSensor(_ entityID: String) {
-        var selected = model.configuration.categoryFooterSensorEntityIDs
-        if let index = selected.firstIndex(of: entityID) {
-            selected.remove(at: index)
-        } else {
-            selected.append(entityID)
-        }
-        model.updateCategoryFooterSensorEntityIDs(selected)
     }
 
     private var selectedIndex: Int? {
@@ -900,7 +815,7 @@ private struct ShortcutSettingsView: View {
     }
 
     private func shortcutDisplayName(_ shortcut: EntityShortcut) -> String {
-        shortcut.trimmedName ?? model.states[shortcut.entityID]?.friendlyName ?? shortcut.entityID
+        shortcut.trimmedName ?? model.state(for: shortcut.entityID)?.friendlyName ?? shortcut.entityID
     }
 
     private func deleteShortcut(id: UUID) {
@@ -940,7 +855,7 @@ private struct ShortcutSettingsView: View {
 }
 
 private struct ShortcutCategoryManagerView: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var selectedCategoryID: UUID?
     @State private var draftName = ""
@@ -1293,7 +1208,7 @@ private struct ShortcutListLabel: View {
 }
 
 private struct ShortcutEditorView: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @State private var draft: EntityShortcut
     let deleteAction: () -> Void
 
@@ -1355,7 +1270,7 @@ private struct ShortcutEditorView: View {
                         }
                         LabeledContent("Aperçu") {
                             Text(EntityPresentation.formattedState(
-                                model.states[draft.entityID],
+                                model.state(for: draft.entityID),
                                 decimalPlaces: draft.decimalPlaces
                             ))
                                 .monospacedDigit()
@@ -1471,7 +1386,7 @@ private struct ShortcutEditorView: View {
 
     private var previewSymbol: String {
         if let icon = draft.trimmedIcon { return icon }
-        return EntityPresentation.symbol(for: model.states[draft.entityID], shortcut: draft)
+        return EntityPresentation.symbol(for: model.state(for: draft.entityID), shortcut: draft)
     }
 
     private var isVisibleInMenuBar: Bool {
@@ -1479,7 +1394,7 @@ private struct ShortcutEditorView: View {
     }
 
     private var entityState: EntityState? {
-        model.states[draft.entityID]
+        model.state(for: draft.entityID)
     }
 
     private var detectedControlKind: EntityControlKind {
@@ -1569,7 +1484,7 @@ private struct ShortcutEditorView: View {
     }
 
     private var isNumericState: Bool {
-        guard let raw = model.states[draft.entityID]?.state,
+        guard let raw = model.state(for: draft.entityID)?.state,
               let value = Double(raw) else { return false }
         return value.isFinite
     }
@@ -1586,7 +1501,7 @@ private struct ShortcutEditorView: View {
 }
 
 private struct AddShortcutView: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var search = ""
     @State private var manualEntityID = ""
@@ -1820,109 +1735,111 @@ private struct AddShortcutView: View {
 }
 
 private struct GeneralSettingsView: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
+    @State private var showsFooterPicker = false
 
     var body: some View {
         Form {
-            Section("Barre des menus") {
-                Toggle("Afficher aussi l’état de l’entité principale", isOn: configurationBinding(\.showStateInMenuBar))
+            Section("Démarrage") {
+                Toggle("Ouvrir HA Tray à l’ouverture de session", isOn: launchAtLoginBinding)
+            }
 
-                Picker("Entité principale", selection: primaryBinding) {
-                    Text("Première de la liste").tag(UUID?.none)
+            Section {
+                Toggle("Afficher le texte de l’état", isOn: menuBarStateBinding)
+                Picker("Entité affichée", selection: primaryBinding) {
+                    Text("Premier raccourci").tag(UUID?.none)
                     ForEach(model.shortcuts) { shortcut in
-                        Text(shortcut.trimmedName ?? model.states[shortcut.entityID]?.friendlyName ?? shortcut.entityID)
+                        ShortcutPickerLabel(shortcut: shortcut)
                             .tag(UUID?.some(shortcut.id))
                     }
                 }
                 .disabled(model.shortcuts.isEmpty)
-
-                Text("L’icône de la barre des menus suit le type et l’état de cette entité. Elle reste monochrome pour respecter l’apparence macOS.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            } header: {
+                Text("Icône de la barre des menus")
             }
 
-            Section("Actualisation des états") {
-                Picker("Méthode", selection: updateModeBinding) {
+            Section {
+                Toggle("Regrouper les raccourcis par pièce et par type", isOn: categoryBinding)
+                if model.configuration.categoryViewEnabled {
+                    LabeledContent("Température et humidité par pièce") {
+                        HStack(spacing: 10) {
+                            let count = model.configuration.categoryFooterSensorEntityIDs.count
+                            if count > 0 {
+                                Text("\(count) sélectionnés")
+                                    .foregroundStyle(.secondary)
+                            }
+                            Button("Choisir…") { showsFooterPicker = true }
+                        }
+                    }
+                }
+            } header: {
+                Text("Panneau du menu")
+            }
+
+            Section {
+                Picker("Actualiser les états", selection: updateModeBinding) {
                     ForEach(StateUpdateMode.allCases) { mode in
                         Text(mode.title).tag(mode)
                     }
                 }
-                .pickerStyle(.segmented)
-
-                Text(model.configuration.stateUpdateMode.detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
                 if model.configuration.stateUpdateMode == .periodic {
                     Picker("Intervalle", selection: updateIntervalBinding) {
-                        Text("5 secondes").tag(5.0)
-                        Text("10 secondes").tag(10.0)
-                        Text("30 secondes").tag(30.0)
-                        Text("1 minute").tag(60.0)
-                        Text("5 minutes").tag(300.0)
+                        timeOptions([5, 10, 30, 60, 300], current: model.configuration.stateUpdateInterval)
                     }
-                    if model.configuration.stateUpdateInterval < 30 {
-                        Label(
-                            "Un intervalle court augmente le trafic réseau et la consommation d’énergie.",
-                            systemImage: "battery.50percent"
-                        )
-                        .font(.caption)
-                        .foregroundStyle(.orange)
+                } else {
+                    DisclosureGroup("Options avancées") {
+                        Picker("Délai maximal entre les nouvelles tentatives", selection: fallbackIntervalBinding) {
+                            timeOptions([30, 60, 120, 300], current: model.configuration.fallbackRefreshInterval)
+                        }
                     }
                 }
-            }
-
-            Section("Système") {
-                Toggle("Ouvrir HA Tray à la connexion", isOn: configurationBinding(\.launchAtLogin))
-
-                Picker("Actualisation de secours", selection: refreshIntervalBinding) {
-                    Text("30 secondes").tag(30.0)
-                    Text("1 minute").tag(60.0)
-                    Text("2 minutes").tag(120.0)
-                    Text("5 minutes").tag(300.0)
-                }
-                Text("Ce délai est utilisé uniquement pour ralentir les tentatives lorsque le mode temps réel est temporairement indisponible.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            Section("État") {
-                LabeledContent("Connexion", value: model.connectionStatus.title)
-                if let url = model.activeURL {
-                    LabeledContent("Adresse active", value: url.absoluteString)
-                }
-                LabeledContent("Raccourcis suivis", value: "\(model.shortcuts.count)")
-                LabeledContent("États reçus", value: "\(model.states.count)")
-                if !model.allEntities.isEmpty {
-                    LabeledContent("Catalogue", value: "\(model.allEntities.count) entités")
-                }
-                LabeledContent("Mises à jour", value: model.updateStatusTitle)
-                if let updated = model.lastSuccessfulUpdateTitle {
-                    LabeledContent("Dernière reçue", value: updated)
-                }
-                Button("Forcer une reconnexion") { model.reconnect() }
-                    .buttonStyle(.bordered)
-
-                if let error = model.lastError {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .font(.callout)
-                        .foregroundStyle(.red)
+            } header: {
+                Text("Synchronisation")
+            } footer: {
+                if model.configuration.stateUpdateMode == .stateChanges {
+                    Text("Le temps réel reçoit les changements envoyés par Home Assistant et limite les requêtes.")
+                } else {
+                    Text("Un intervalle plus long réduit le trafic réseau et les réveils du Mac.")
                 }
             }
         }
         .formStyle(.grouped)
         .padding(.horizontal, 12)
+        .sheet(isPresented: $showsFooterPicker) {
+            SettingsSensorPicker(mode: .roomFooters, selection: model.configuration.categoryFooterSensorEntityIDs) {
+                model.updateCategoryFooterSensorEntityIDs($0)
+            }
+        }
+    }
+
+    private func timeOptions(_ values: [Double], current: Double) -> some View {
+        let options = values.contains(current) ? values : (values + [current]).sorted()
+        return ForEach(options, id: \.self) { seconds in
+            Text(Duration.seconds(seconds).formatted(.units(allowed: [.minutes, .seconds], width: .wide)))
+                .tag(seconds)
+        }
     }
 
     private var primaryBinding: Binding<UUID?> {
         Binding(get: { model.primaryShortcutID }, set: { model.setPrimaryShortcut($0) })
     }
 
-    private var refreshIntervalBinding: Binding<Double> {
-        Binding(
-            get: { model.configuration.fallbackRefreshInterval },
-            set: { model.updateFallbackRefreshInterval($0) }
-        )
+    private var launchAtLoginBinding: Binding<Bool> {
+        Binding(get: { model.configuration.launchAtLogin }, set: { model.updateLaunchAtLoginPreference($0) })
+    }
+
+    private var menuBarStateBinding: Binding<Bool> {
+        Binding(get: { model.configuration.showStateInMenuBar }, set: {
+            model.updateInterfacePreference(\.showStateInMenuBar, value: $0)
+        })
+    }
+
+    private var categoryBinding: Binding<Bool> {
+        Binding(get: { model.configuration.categoryViewEnabled }, set: { model.updateCategoryViewEnabled($0) })
+    }
+
+    private var fallbackIntervalBinding: Binding<Double> {
+        Binding(get: { model.configuration.fallbackRefreshInterval }, set: { model.updateFallbackRefreshInterval($0) })
     }
 
     private var updateModeBinding: Binding<StateUpdateMode> {
@@ -1938,18 +1855,14 @@ private struct GeneralSettingsView: View {
             set: { model.updateStateRefresh(mode: model.configuration.stateUpdateMode, interval: $0) }
         )
     }
+}
 
-    private func configurationBinding(_ keyPath: WritableKeyPath<AppConfiguration, Bool>) -> Binding<Bool> {
-        Binding(
-            get: { model.configuration[keyPath: keyPath] },
-            set: { value in
-                if keyPath == \AppConfiguration.launchAtLogin {
-                    model.updateLaunchAtLoginPreference(value)
-                } else {
-                    model.updateInterfacePreference(keyPath, value: value)
-                }
-            }
-        )
+private struct ShortcutPickerLabel: View {
+    @Environment(AppModel.self) private var model
+    let shortcut: EntityShortcut
+
+    var body: some View {
+        Text(shortcut.trimmedName ?? model.state(for: shortcut.entityID)?.friendlyName ?? shortcut.entityID)
     }
 }
 
@@ -1969,27 +1882,14 @@ private struct AboutView: View {
                         .foregroundStyle(.tertiary)
                 }
 
-                GroupBox {
-                    VStack(alignment: .leading, spacing: 9) {
-                        Label("100 % Swift et SwiftUI natifs", systemImage: "swift")
-                        Label("Conçu pour Apple silicon", systemImage: "cpu")
-                        Label("Préparé pour macOS Golden Gate", systemImage: "macwindow")
-                        Label("Aucune dépendance externe", systemImage: "shippingbox")
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(4)
-                }
-                .frame(maxWidth: 390)
-
-                Text("Le jeton Home Assistant reste dans le Trousseau. HA Tray privilégie le réseau local, bascule automatiquement vers l’accès distant et utilise un unique flux temps réel pour limiter l’énergie consommée.")
+                Text("macOS 14 ou ultérieur · Apple silicon")
+                    .font(.callout)
                     .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 500)
 
                 HStack(spacing: 10) {
                     Link("Home Assistant", destination: URL(string: "https://www.home-assistant.io/")!)
                         .buttonStyle(.bordered)
-                    Link("API Home Assistant", destination: URL(string: "https://developers.home-assistant.io/docs/api/")!)
+                    Link("Code source", destination: GitHubReleases.releasesURL.deletingLastPathComponent())
                         .buttonStyle(.bordered)
                 }
             }

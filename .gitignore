@@ -4,3 +4,9 @@
 /DerivedData
 *.xcuserstate
 xcuserdata/
+
+# Local configuration and signing material
+.env
+.env.*
+*.p12
+*.pfx
