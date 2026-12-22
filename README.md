@@ -6,7 +6,7 @@ A native macOS menu bar app for Home Assistant. Control devices, check sensor va
 
 HA Tray requires macOS 14 or later and an Apple silicon Mac. Get the latest build from [GitHub Releases](https://github.com/nodeless-dev/HA_Tray/releases/latest), open the disk image, and drag HA Tray to Applications. See the release notes for signing and notarization details.
 
-Check for updates in **Réglages → À propos**. Signed distribution builds use Sparkle to download, verify, and install GitHub releases from the app. Ad hoc signed builds link to the release archive for manual installation.
+Check for updates in **Réglages → À propos**. Starting with version 0.7.2, packaged builds use Sparkle to download, verify, and install GitHub releases from the app.
 
 ## Connect to Home Assistant
 
@@ -40,21 +40,20 @@ Build with Swift 6.1 or later and a macOS SDK:
 
 The build produces `dist/HA Tray.app`. For WebSocket and reconnection checks against a local test server, run `python3 Tests/Performance/run_integration.py`.
 
-Local builds use ad hoc signing by default. See [Publish a release](#publish-a-release) for signed distribution builds.
+Packaged builds include Sparkle. Ad hoc signing is used by default. Only ad hoc builds require the library validation exception; Developer ID builds retain library validation. The app sandbox, hardened runtime, signed feed and signed update archives remain enabled.
 
 ### Publish a release
 
-Use the tools from the [Sparkle 2.11 release](https://github.com/sparkle-project/Sparkle/releases/tag/2.11.0). The project's update key is stored in the maintainer's macOS Keychain under the `ha-tray` account. The corresponding public key is in `Support/SparklePublicKey.txt`. Set `SIGNING_IDENTITY` to your Developer ID Application identity when running `./scripts/build-app.sh` to enable Sparkle. Use the existing signing key when publishing updates.
-
-Notarize and staple the signed app before archiving it. Use a fresh release directory containing the ZIP and any release notes you want to embed. The tag must match `CFBundleShortVersionString`.
+The project's EdDSA update key is stored in the maintainer's macOS Keychain under the `ha-tray` account. The corresponding public key is in `Support/SparklePublicKey.txt`. For Developer ID distribution, set `SIGNING_IDENTITY` when building the app, then notarize and staple the signed app before archiving it. Use the existing update signing key for every release.
 
 ```sh
-mkdir -p dist/release
-/usr/bin/ditto -c -k --sequesterRsrc --keepParent 'dist/HA Tray.app' dist/release/HA-Tray-0.7.0.zip
-generate_appcast --account ha-tray --maximum-deltas 0 --embed-release-notes \
-  --download-url-prefix https://github.com/nodeless-dev/HA_Tray/releases/download/v0.7.0/ dist/release
+./scripts/build-app.sh
+SKIP_BUILD=1 ./scripts/create-dmg.sh
+./scripts/create-appcast.sh
 ```
 
-Attach the archive and the generated, signed `appcast.xml` to the same GitHub release. The app reads the feed from the latest stable release, so include both assets before marking a release as latest.
+The appcast script uses the Sparkle tools downloaded by Swift Package Manager and produces a versioned release directory containing the ZIP and signed `appcast.xml`. It verifies both signatures and the archive metadata. An optional release notes file can be supplied as the second argument after the output directory.
+
+Attach the ZIP, DMG and `appcast.xml` to the same GitHub release. The tag must match `CFBundleShortVersionString`. The app reads the feed from the latest stable release, so include all three assets before marking a release as latest.
 
 Third-party material is documented in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

@@ -5,16 +5,9 @@ PROJECT_ROOT="${0:A:h:h}"
 cd "$PROJECT_ROOT"
 
 SIGNING_IDENTITY="${SIGNING_IDENTITY:--}"
-ENABLE_SPARKLE=0
-if [[ "$SIGNING_IDENTITY" != "-" ]]; then
-    SPARKLE_PUBLIC_KEY="${SPARKLE_PUBLIC_KEY:-$(<"$PROJECT_ROOT/Support/SparklePublicKey.txt")}"
-    if [[ ! "$SPARKLE_PUBLIC_KEY" =~ '^[A-Za-z0-9+/]{43}=$' ]]; then
-        print -u2 "SPARKLE_PUBLIC_KEY doit contenir la clé publique EdDSA fournie par Sparkle."
-        exit 1
-    fi
-    ENABLE_SPARKLE=1
-elif [[ -n "${SPARKLE_PUBLIC_KEY:-}" ]]; then
-    print -u2 "Les mises à jour intégrées nécessitent une identité de signature Apple."
+SPARKLE_PUBLIC_KEY="${SPARKLE_PUBLIC_KEY:-$(<"$PROJECT_ROOT/Support/SparklePublicKey.txt")}"
+if [[ ! "$SPARKLE_PUBLIC_KEY" =~ '^[A-Za-z0-9+/]{43}=$' ]]; then
+    print -u2 "SPARKLE_PUBLIC_KEY doit contenir la clé publique EdDSA fournie par Sparkle."
     exit 1
 fi
 
@@ -45,7 +38,7 @@ BUILD_LOG="$PROJECT_ROOT/.build/release-build.log"
 /bin/rm -f "$PRIMARY_BINARY" "$LEGACY_BINARY" "$STANDARD_BINARY" "$BUILD_LOG"
 
 env \
-    HA_TRAY_ENABLE_SPARKLE="$ENABLE_SPARKLE" \
+    HA_TRAY_ENABLE_SPARKLE=1 \
     SDKROOT="$ACTIVE_SDK" \
     CLANG_MODULE_CACHE_PATH="$MODULE_CACHE" \
     SWIFTPM_MODULECACHE_OVERRIDE="$MODULE_CACHE" \
@@ -111,50 +104,51 @@ env \
     "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
 
 ENTITLEMENTS="$PROJECT_ROOT/Support/HA Tray.entitlements"
-if [[ "$ENABLE_SPARKLE" == 1 ]]; then
-    SPARKLE_ROOT="$PROJECT_ROOT/.build/artifacts/sparkle/Sparkle"
-    SPARKLE_SOURCE="$(find "$SPARKLE_ROOT" -type d -path '*/macos-*/Sparkle.framework' -print -quit)"
-    if [[ ! -d "$SPARKLE_SOURCE" ]]; then
-        print -u2 "Framework Sparkle introuvable après la compilation."
-        exit 1
-    fi
-
-    FRAMEWORK="$APP_BUNDLE/Contents/Frameworks/Sparkle.framework"
-    mkdir -p "$APP_BUNDLE/Contents/Frameworks"
-    /usr/bin/ditto "$SPARKLE_SOURCE" "$FRAMEWORK"
-    /usr/bin/ditto "$SPARKLE_ROOT/LICENSE" "$APP_BUNDLE/Contents/Resources/Sparkle-LICENSE.txt"
-    SPARKLE_VERSION="$FRAMEWORK/Versions/Current"
-    /usr/bin/codesign --force --sign "$SIGNING_IDENTITY" --options runtime \
-        "$SPARKLE_VERSION/XPCServices/Installer.xpc"
-    /usr/bin/codesign --force --sign "$SIGNING_IDENTITY" --options runtime \
-        --preserve-metadata=entitlements "$SPARKLE_VERSION/XPCServices/Downloader.xpc"
-    /usr/bin/codesign --force --sign "$SIGNING_IDENTITY" --options runtime \
-        "$SPARKLE_VERSION/Autoupdate"
-    /usr/bin/codesign --force --sign "$SIGNING_IDENTITY" --options runtime \
-        "$SPARKLE_VERSION/Updater.app"
-    /usr/bin/codesign --force --sign "$SIGNING_IDENTITY" --options runtime "$FRAMEWORK"
-
-    INFO_PLIST="$APP_BUNDLE/Contents/Info.plist"
-    /usr/bin/plutil -insert SUFeedURL -string 'https://github.com/nodeless-dev/HA_Tray/releases/latest/download/appcast.xml' "$INFO_PLIST"
-    /usr/bin/plutil -insert SUPublicEDKey -string "$SPARKLE_PUBLIC_KEY" "$INFO_PLIST"
-    /usr/bin/plutil -insert SUEnableInstallerLauncherService -bool true "$INFO_PLIST"
-    /usr/bin/plutil -insert SUEnableAutomaticChecks -bool false "$INFO_PLIST"
-    /usr/bin/plutil -insert SUAllowsAutomaticUpdates -bool false "$INFO_PLIST"
-    /usr/bin/plutil -insert SUVerifyUpdateBeforeExtraction -bool true "$INFO_PLIST"
-    /usr/bin/plutil -insert SURequireSignedFeed -bool true "$INFO_PLIST"
-    /usr/bin/plutil -insert SURequireFeedBundleIdentifier -bool true "$INFO_PLIST"
-
-    /usr/bin/ditto "$ENTITLEMENTS" "$ICON_TEMP/entitlements.plist"
-    ENTITLEMENTS="$ICON_TEMP/entitlements.plist"
-    /usr/libexec/PlistBuddy \
-        -c 'Add :com.apple.security.temporary-exception.mach-lookup.global-name array' \
-        -c 'Add :com.apple.security.temporary-exception.mach-lookup.global-name:0 string com.hatray.HomeAssistantTray-spks' \
-        -c 'Add :com.apple.security.temporary-exception.mach-lookup.global-name:1 string com.hatray.HomeAssistantTray-spki' \
-        "$ENTITLEMENTS"
+SPARKLE_ROOT="$PROJECT_ROOT/.build/artifacts/sparkle/Sparkle"
+SPARKLE_SOURCE="$(find "$SPARKLE_ROOT" -type d -path '*/macos-*/Sparkle.framework' -print -quit)"
+if [[ ! -d "$SPARKLE_SOURCE" ]]; then
+    print -u2 "Framework Sparkle introuvable après la compilation."
+    exit 1
 fi
+
+FRAMEWORK="$APP_BUNDLE/Contents/Frameworks/Sparkle.framework"
+mkdir -p "$APP_BUNDLE/Contents/Frameworks"
+/usr/bin/ditto "$SPARKLE_SOURCE" "$FRAMEWORK"
+/usr/bin/ditto "$SPARKLE_ROOT/LICENSE" "$APP_BUNDLE/Contents/Resources/Sparkle-LICENSE.txt"
+SPARKLE_VERSION="$FRAMEWORK/Versions/Current"
+/usr/bin/codesign --force --sign "$SIGNING_IDENTITY" --options runtime \
+    "$SPARKLE_VERSION/XPCServices/Installer.xpc"
+/usr/bin/codesign --force --sign "$SIGNING_IDENTITY" --options runtime \
+    --preserve-metadata=entitlements "$SPARKLE_VERSION/XPCServices/Downloader.xpc"
+/usr/bin/codesign --force --sign "$SIGNING_IDENTITY" --options runtime \
+    "$SPARKLE_VERSION/Autoupdate"
+/usr/bin/codesign --force --sign "$SIGNING_IDENTITY" --options runtime \
+    "$SPARKLE_VERSION/Updater.app"
+/usr/bin/codesign --force --sign "$SIGNING_IDENTITY" --options runtime "$FRAMEWORK"
+
+INFO_PLIST="$APP_BUNDLE/Contents/Info.plist"
+/usr/bin/plutil -insert SUFeedURL -string 'https://github.com/nodeless-dev/HA_Tray/releases/latest/download/appcast.xml' "$INFO_PLIST"
+/usr/bin/plutil -insert SUPublicEDKey -string "$SPARKLE_PUBLIC_KEY" "$INFO_PLIST"
+/usr/bin/plutil -insert SUEnableInstallerLauncherService -bool true "$INFO_PLIST"
+/usr/bin/plutil -insert SUEnableAutomaticChecks -bool false "$INFO_PLIST"
+/usr/bin/plutil -insert SUAllowsAutomaticUpdates -bool false "$INFO_PLIST"
+/usr/bin/plutil -insert SUVerifyUpdateBeforeExtraction -bool true "$INFO_PLIST"
+/usr/bin/plutil -insert SURequireSignedFeed -bool true "$INFO_PLIST"
+/usr/bin/plutil -insert SURequireFeedBundleIdentifier -bool true "$INFO_PLIST"
+
+/usr/bin/ditto "$ENTITLEMENTS" "$ICON_TEMP/entitlements.plist"
+ENTITLEMENTS="$ICON_TEMP/entitlements.plist"
+/usr/libexec/PlistBuddy \
+    -c 'Add :com.apple.security.temporary-exception.mach-lookup.global-name array' \
+    -c 'Add :com.apple.security.temporary-exception.mach-lookup.global-name:0 string com.hatray.HomeAssistantTray-spks' \
+    -c 'Add :com.apple.security.temporary-exception.mach-lookup.global-name:1 string com.hatray.HomeAssistantTray-spki' \
+    "$ENTITLEMENTS"
 /usr/bin/plutil -lint "$APP_BUNDLE/Contents/Info.plist" >/dev/null
 if [[ "$SIGNING_IDENTITY" == "-" ]]; then
-    print -u2 "Avertissement : signature ad hoc de développement; utilisez SIGNING_IDENTITY pour une identité stable."
+    # An ad hoc signature has no Team ID. Hardened Runtime library validation
+    # therefore rejects even the embedded, ad hoc signed Sparkle framework.
+    /usr/libexec/PlistBuddy -c 'Add :com.apple.security.cs.disable-library-validation bool true' "$ENTITLEMENTS"
+    print -u2 "Avertissement : signature ad hoc, validation des bibliothèques désactivée pour Sparkle."
 fi
 
 /usr/bin/codesign \
