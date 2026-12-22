@@ -1,17 +1,13 @@
 import HomeAssistantCore
 import SwiftUI
 
-struct EnergySettingsView: View {
+struct EnergyWidgetEditorView: View {
     @Environment(AppModel.self) private var model
     @State private var selectedMetric: EnergyMetric?
 
     var body: some View {
         let widget = model.configuration.energyWidget
         Form {
-            Section {
-                Toggle("Afficher le widget d’énergie dans le menu", isOn: enableBinding)
-            }
-
             Section {
                 ForEach(EnergyMetric.allCases) { metric in
                     EnergySensorRow(metric: metric, entityID: widget[metric]) {
@@ -24,10 +20,10 @@ struct EnergySettingsView: View {
                 Text("Choisissez la puissance instantanée en W ou kW, et la charge de la batterie en %.")
             }
 
-            if widget.isEnabled, !widget.activeEntityIDs.isEmpty {
-                Section("Aperçu") {
-                    EnergyReadingsView(configuration: widget)
-                }
+            Section("Aperçu") {
+                MenuEnergyWidget(configuration: widget)
+                    .frame(width: 260)
+                    .frame(maxWidth: .infinity)
             }
         }
         .formStyle(.grouped)
@@ -41,16 +37,6 @@ struct EnergySettingsView: View {
                 updated[metric] = selectedIDs.first
                 model.updateEnergyWidget(updated)
             }
-        }
-    }
-
-    private var enableBinding: Binding<Bool> {
-        Binding {
-            model.configuration.energyWidget.isEnabled
-        } set: { enabled in
-            var widget = model.configuration.energyWidget
-            widget.isEnabled = enabled
-            model.updateEnergyWidget(widget)
         }
     }
 }
@@ -84,32 +70,35 @@ private struct EnergySensorRow: View {
 
 struct MenuEnergyWidget: View {
     let configuration: EnergyWidgetConfiguration
-    let openSettings: () -> Void
+    var openSettings: (() -> Void)? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("Énergie")
                     .font(.subheadline.weight(.semibold))
                 Spacer()
-                Button(action: openSettings) {
-                    Image(systemName: "gearshape")
-                        .font(.subheadline)
+                if let openSettings {
+                    Button(action: openSettings) {
+                        Image(systemName: "gearshape")
+                            .font(.subheadline)
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .help("Régler les capteurs d’énergie")
+                    .accessibilityLabel("Régler les capteurs d’énergie")
                 }
-                .buttonStyle(.borderless)
-                .foregroundStyle(.secondary)
-                .help("Régler les capteurs d’énergie")
-                .accessibilityLabel("Régler les capteurs d’énergie")
             }
 
-            if configuration.activeEntityIDs.isEmpty {
+            EnergyReadingsView(configuration: configuration)
+            if configuration.activeEntityIDs.isEmpty, let openSettings {
                 Button("Choisir les capteurs…", action: openSettings)
                     .buttonStyle(.link)
-            } else {
-                EnergyReadingsView(configuration: configuration)
             }
         }
-        .padding(.horizontal, 13)
+        .padding(12)
+        .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+        .padding(.horizontal, 8)
         .padding(.vertical, 8)
     }
 }
@@ -119,8 +108,8 @@ private struct EnergyReadingsView: View {
     let configuration: EnergyWidgetConfiguration
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 5) {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 4) {
                 ForEach(EnergyMetric.allCases) { metric in
                     EnergyReadingTile(
                         metric: metric,
@@ -160,10 +149,7 @@ private struct EnergyReadingTile: View {
                 .minimumScaleFactor(0.7)
                 .foregroundStyle(formatted != nil ? Color.primary : Color.secondary)
         }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 7)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
         .help(formatted == nil ? status : state?.friendlyName ?? metric.settingsTitle)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(metric.settingsTitle)

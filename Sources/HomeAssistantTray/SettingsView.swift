@@ -28,54 +28,76 @@ struct SettingsView: View {
     @State private var hasOpenedConnection = false
     @State private var search = ""
     @State private var shortcutPendingDeletion: EntityShortcut?
+    @State private var confirmingWidgetDeletion = false
+    @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    @State private var previousContentDestination: SettingsDestination = .shortcuts
 
     let updateWindowTitle: (String) -> Void
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columnVisibility) {
             sidebar
                 .navigationSplitViewColumnWidth(min: 164, ideal: 220)
         } detail: {
             detail
                 .navigationTitle(windowTitle)
                 .toolbar {
-                    if destination == .shortcuts {
+                    if destination.isSettingsTab {
+                        ToolbarItem(placement: .navigation) {
+                            Button {
+                                navigate(to: previousContentDestination)
+                            } label: {
+                                Label("Retour", systemImage: "chevron.left")
+                            }
+                            .help("Revenir aux raccourcis")
+                        }
+                    } else {
                         ToolbarItem(placement: .primaryAction) {
                             Button {
                                 showingAddSheet = true
                             } label: {
                                 Label("Ajouter", systemImage: "plus")
                             }
-                            .help("Ajouter une entité")
+                            .help("Ajouter un widget ou une entité")
                             .keyboardShortcut("n")
                         }
-                        if let selectedShortcut {
+                        if let selectedShortcut, destination == .shortcuts {
                             ToolbarItem(placement: .automatic) {
-                                Menu {
-                                    moveButton(selectedShortcut, direction: -1)
-                                    moveButton(selectedShortcut, direction: 1)
-                                    Divider()
-                                    Button(role: .destructive) {
-                                        requestDeleteShortcut(selectedShortcut)
-                                    } label: {
-                                        Label("Supprimer", systemImage: "trash")
-                                    }
+                                Button {
+                                    requestDeleteShortcut(selectedShortcut)
                                 } label: {
-                                    Label("Actions du raccourci", systemImage: "ellipsis")
+                                    Label("Supprimer", systemImage: "trash")
                                 }
-                                .help("Actions du raccourci")
+                                .help("Supprimer le raccourci")
+                            }
+                        } else if destination == .energy {
+                            ToolbarItem(placement: .automatic) {
+                                Button {
+                                    confirmingWidgetDeletion = true
+                                } label: {
+                                    Label("Supprimer", systemImage: "trash")
+                                }
+                                .help("Supprimer le widget Énergie")
                             }
                         }
                     }
                 }
         }
         .navigationSplitViewStyle(.balanced)
+        .toolbar(removing: .sidebarToggle)
         .frame(minWidth: 720, idealWidth: 820, minHeight: 540, idealHeight: 560)
         .onChange(of: windowTitle, initial: true) { _, title in updateWindowTitle(title) }
         .task { updateWindowTitle(windowTitle) }
         .onChange(of: destination, initial: true) { _, destination in
             if destination == .connection { hasOpenedConnection = true }
-            if destination.isSettingsTab { lastSettingsTab = destination.rawValue }
+            if destination == .energy { search = "" }
+            if destination.isSettingsTab {
+                lastSettingsTab = destination.rawValue
+                columnVisibility = .detailOnly
+            } else {
+                previousContentDestination = destination
+                columnVisibility = .all
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .haDiscardConnectionDraft)) { _ in
             search = ""
@@ -102,6 +124,17 @@ struct SettingsView: View {
         } message: { shortcut in
             Text("« \(shortcutDisplayName(shortcut)) » sera retiré de la barre des menus.")
         }
+        .alert("Supprimer le widget Énergie ?", isPresented: $confirmingWidgetDeletion) {
+            Button("Supprimer", role: .destructive) {
+                var widget = model.configuration.energyWidget
+                widget.isEnabled = false
+                model.updateEnergyWidget(widget)
+                navigate(to: .shortcuts)
+            }
+            Button("Annuler", role: .cancel) {}
+        } message: {
+            Text("Le widget sera retiré de la barre des menus.")
+        }
     }
 
     private var sidebar: some View {
@@ -109,32 +142,71 @@ struct SettingsView: View {
             .listStyle(.sidebar)
             .searchable(text: $search, placement: .sidebar, prompt: "Rechercher")
             .onDeleteCommand {
-                if destination == .shortcuts, let selectedShortcut {
+                if destination == .energy {
+                    confirmingWidgetDeletion = true
+                } else if destination == .shortcuts, let selectedShortcut {
                     requestDeleteShortcut(selectedShortcut)
                 }
             }
             .safeAreaInset(edge: .bottom, alignment: HorizontalAlignment.leading, spacing: 0) {
-                SidebarFooter(
-                    isInSettings: destination.isSettingsTab,
-                    openSettings: { navigate(to: lastSettingsDestination) }
-                )
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 4) {
+                        moveButton(destination == .shortcuts ? selectedShortcut : nil, direction: -1)
+                        moveButton(destination == .shortcuts ? selectedShortcut : nil, direction: 1)
+                    }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+
+                    SidebarFooter(
+                        isInSettings: destination.isSettingsTab,
+                        openSettings: { navigate(to: lastSettingsDestination) }
+                    )
+                }
             }
     }
 
     private var sidebarList: some View {
         let primaryID = model.configuration.showStateInMenuBar ? model.primaryShortcut?.id : nil
-        return List(selection: Binding<UUID?>(
-            get: { destination == .shortcuts ? selectedShortcut?.id : nil },
-            set: { id in
-                guard let id else { return }
-                selectedShortcutRaw = id.uuidString
-                navigate(to: .shortcuts)
+        return List(selection: Binding<SidebarSelection?>(
+            get: {
+                switch destination {
+                case .energy: .energy
+                case .shortcuts: selectedShortcut.map { .shortcut($0.id) }
+                default: nil
+                }
+            },
+            set: { selection in
+                switch selection {
+                case .energy:
+                    navigate(to: .energy)
+                case .shortcut(let id):
+                    selectedShortcutRaw = id.uuidString
+                    navigate(to: .shortcuts)
+                case nil: break
+                }
             }
         )) {
+            if model.configuration.energyWidget.isEnabled,
+               query.isEmpty || "Énergie".localizedStandardContains(query) {
+                Section("Widgets") {
+                    Label("Énergie", systemImage: "bolt.circle")
+                        .tag(SidebarSelection.energy)
+                        .contextMenu {
+                            Button(role: .destructive) {
+                                confirmingWidgetDeletion = true
+                            } label: {
+                                Label("Supprimer", systemImage: "trash")
+                            }
+                        }
+                }
+            }
             Section("Raccourcis") {
                 ForEach(visibleShortcuts) { shortcut in
                     ShortcutListLabel(shortcut: shortcut, isPrimary: shortcut.id == primaryID)
-                        .tag(shortcut.id)
+                        .tag(SidebarSelection.shortcut(shortcut.id))
                         .moveDisabled(!query.isEmpty)
                         .contextMenu {
                             moveButton(shortcut, direction: -1)
@@ -179,9 +251,9 @@ struct SettingsView: View {
                         ContentUnavailableView {
                             Label("Aucun raccourci", systemImage: "square.grid.2x2")
                         } description: {
-                            Text("Ajoutez une entité pour la retrouver dans le menu.")
+                            Text("Ajoutez un widget ou une entité à la barre des menus.")
                         } actions: {
-                            Button("Ajouter une entité…") { showingAddSheet = true }
+                            Button("Ajouter…") { showingAddSheet = true }
                                 .modifier(WindowActionButtonStyle(prominent: true))
                         }
                     } else {
@@ -189,7 +261,7 @@ struct SettingsView: View {
                     }
                 case .connection: EmptyView()
                 case .general: GeneralSettingsView()
-                case .energy: EnergySettingsView()
+                case .energy: EnergyWidgetEditorView()
                 case .about: AboutView()
                 }
             }
@@ -206,13 +278,16 @@ struct SettingsView: View {
     private var windowTitle: String {
         switch destination {
         case .shortcuts: selectedShortcut.map(shortcutDisplayName) ?? "Raccourcis"
-        case .connection, .general, .energy, .about: "Réglages"
+        case .energy: "Énergie"
+        case .connection, .general, .about: "Réglages"
         }
     }
 
     private var destination: SettingsDestination {
         if selectedDestinationRaw == "updates" { return .about }
-        return SettingsDestination(rawValue: selectedDestinationRaw) ?? .shortcuts
+        let destination = SettingsDestination(rawValue: selectedDestinationRaw) ?? .shortcuts
+        if destination == .energy && !model.configuration.energyWidget.isEnabled { return .shortcuts }
+        return destination
     }
 
     private var lastSettingsDestination: SettingsDestination {
@@ -230,7 +305,6 @@ struct SettingsView: View {
         Picker("Rubrique des réglages", selection: Binding(get: { destination }, set: navigate)) {
             Text("Connexion").tag(SettingsDestination.connection)
             Text("Général").tag(SettingsDestination.general)
-            Text("Énergie").tag(SettingsDestination.energy)
             Text("À propos").tag(SettingsDestination.about)
         }
         .labelsHidden()
@@ -291,13 +365,18 @@ struct SettingsView: View {
     }
 }
 
+private enum SidebarSelection: Hashable {
+    case shortcut(UUID)
+    case energy
+}
+
 enum SettingsDestination: String {
     case shortcuts, connection, general, energy, about
 
     var isSettingsTab: Bool {
         switch self {
-        case .connection, .general, .energy, .about: true
-        case .shortcuts: false
+        case .connection, .general, .about: true
+        case .shortcuts, .energy: false
         }
     }
 }
@@ -351,21 +430,20 @@ private struct SidebarFooter: View {
     @ViewBuilder
     private var preferencesButton: some View {
         let button = Button(action: openSettings) {
-            Image(systemName: "gearshape")
-                .font(.body.weight(.medium))
-                .frame(width: 28, height: 28)
-                .contentShape(Circle())
+            Label("Réglages", systemImage: "gearshape")
         }
-        .buttonStyle(.plain)
+        .labelStyle(.iconOnly)
+        .controlSize(.large)
+        .buttonBorderShape(.circle)
         .keyboardShortcut(",")
         .help("Réglages (⌘,)")
         .accessibilityLabel("Réglages")
         .accessibilityAddTraits(isInSettings ? .isSelected : [])
 
         if #available(macOS 26.0, *) {
-            button.glassEffect(.regular.tint(isInSettings ? Color.accentColor.opacity(0.18) : nil).interactive(), in: Circle())
+            button.buttonStyle(.glass(.regular.tint(isInSettings ? Color.accentColor.opacity(0.18) : nil)))
         } else {
-            button.background(isInSettings ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.08), in: Circle())
+            button.buttonStyle(.bordered)
         }
     }
 }
@@ -1347,38 +1425,64 @@ private struct AddShortcutView: View {
 
     var body: some View {
         NavigationStack {
-            Group {
-                if model.isLoadingEntityCatalog && model.allEntities.isEmpty {
-                    VStack(spacing: 12) {
-                        ProgressView()
-                            .controlSize(.large)
-                            .accessibilityLabel("Chargement des entités Home Assistant")
-                        Text("Chargement des entités…")
-                            .foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if availableEntities.isEmpty {
-                    ContentUnavailableView {
-                        Label(emptyCatalogTitle, systemImage: emptyCatalogSymbol)
-                    } description: {
-                        Text(emptyCatalogMessage)
-                    }
-                } else {
-                    VStack(spacing: 0) {
-                        if let error = model.entityCatalogError {
-                            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                Image(systemName: "exclamationmark.triangle.fill")
-                                    .foregroundStyle(.orange)
-                                Text(error)
+            List {
+                Section("Widgets") {
+                    Button {
+                        var widget = model.configuration.energyWidget
+                        widget.isEnabled = true
+                        model.updateEnergyWidget(widget)
+                        SettingsNavigation.show(.energy)
+                        dismiss()
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "bolt.circle")
+                                .frame(width: 22)
+                                .foregroundStyle(.tint)
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Énergie")
+                                Text("Production solaire, consommation et batterie")
                                     .font(.caption)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .foregroundStyle(.secondary)
                             }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            Divider()
+                            Spacer()
+                            if model.configuration.energyWidget.isEnabled {
+                                Text("Configurer")
+                                    .foregroundStyle(.secondary)
+                                Image(systemName: "chevron.right")
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                Image(systemName: "plus.circle")
+                                    .foregroundStyle(.tint)
+                            }
                         }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(model.configuration.energyWidget.isEnabled
+                        ? "Configurer le widget Énergie" : "Ajouter le widget Énergie")
+                }
 
-                        List(availableEntities) { entity in
+                Section("Entités") {
+                    if model.isLoadingEntityCatalog && model.allEntities.isEmpty {
+                        ProgressView("Chargement des entités…")
+                            .controlSize(.small)
+                            .padding(.vertical, 8)
+                    } else if availableEntities.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Label(emptyCatalogTitle, systemImage: emptyCatalogSymbol)
+                                .font(.headline)
+                            Text(emptyCatalogMessage)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 8)
+                    } else {
+                        if let error = model.entityCatalogError {
+                            Label(error, systemImage: "exclamationmark.triangle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        ForEach(availableEntities) { entity in
                             Button {
                                 if let id = model.addShortcut(entityID: entity.entityID) {
                                     SettingsNavigation.show(.shortcuts, shortcutID: id)
@@ -1414,8 +1518,7 @@ private struct AddShortcutView: View {
                     }
                 }
             }
-            .navigationTitle("Ajouter une entité")
-            .navigationSubtitle("Les entités déjà ajoutées sont masquées")
+            .navigationTitle("Ajouter")
             .searchable(text: $search, prompt: "Nom ou identifiant")
             .toolbar {
                 ToolbarItem(placement: .automatic) {

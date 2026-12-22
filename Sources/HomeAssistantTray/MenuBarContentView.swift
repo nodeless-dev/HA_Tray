@@ -140,14 +140,14 @@ struct MenuBarContentView: View {
                 .foregroundStyle(.secondary)
             Text("Aucun raccourci")
                 .font(.headline)
-            Text("Ajoutez les entités à afficher ou contrôler dans la rubrique Raccourcis.")
+            Text("Ajoutez un widget ou les entités à afficher et contrôler.")
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
             Button {
                 SettingsNavigation.showAddShortcut()
                 presentSettings()
             } label: {
-                Label("Ajouter une entité", systemImage: "plus")
+                Label("Ajouter…", systemImage: "plus")
             }
             .modifier(MenuProminentButtonStyle())
         }

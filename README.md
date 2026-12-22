@@ -19,7 +19,7 @@ HA Tray stores the token in the macOS Keychain. In automatic mode it tries the l
 
 ## Energy widget
 
-Open **Réglages → Énergie**, enable the widget, and choose the matching Home Assistant entities:
+In the shortcuts window, click **+ → Widgets → Énergie**, then choose the matching Home Assistant entities. The energy widget appears as one item in the sidebar and as one card in the menu bar:
 
 | Reading | Entity value |
 | --- | --- |
